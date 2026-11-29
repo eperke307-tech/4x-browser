@@ -1,0 +1,51 @@
+name: Build 4x Browser
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MinGW-w64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          mssystem: MINGW64
+          install: mingw-w64-x86_64-gcc
+
+      - name: Build 4xBrowser.exe
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          .\build.ps1
+
+      - name: Run offline core unit tests
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          gcc -O2 -Wall -Wextra -Werror -D__USE_MINGW_ANSI_STDIO=0 -DTEST_OFFLINE_ONLY `
+            tests\test_core.c src\tab.c src\adblock.c src\html.c src\net.c `
+            -o tests\test_core.exe -lwinhttp -luser32 -lkernel32
+          .\tests\test_core.exe
+          Remove-Item tests\test_core.exe -Force
+
+      - name: Upload 4xBrowser.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 4xBrowser-win64
+          path: 4xBrowser.exe
+
+      - name: Publish Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: 4xBrowser.exe

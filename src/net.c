@@ -1,0 +1,354 @@
+#include "browser.h"
+#include <winhttp.h>
+#include <string.h>
+#include <stdio.h>
+
+#ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+#define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
+#endif
+
+#ifndef WINHTTP_OPTION_DECOMPRESSION
+#define WINHTTP_OPTION_DECOMPRESSION 118
+#endif
+#ifndef WINHTTP_DECOMPRESSION_FLAG_ALL
+#define WINHTTP_DECOMPRESSION_FLAG_ALL 0x00000003
+#endif
+
+static HINTERNET g_session = NULL;
+
+void net_init(void) {
+    g_session = WinHttpOpen(
+        L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) 4xBrowser/1.0",
+        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        WINHTTP_NO_PROXY_NAME,
+        WINHTTP_NO_PROXY_BYPASS,
+        0
+    );
+    if (!g_session) {
+        g_session = WinHttpOpen(
+            L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) 4xBrowser/1.0",
+            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            WINHTTP_NO_PROXY_NAME,
+            WINHTTP_NO_PROXY_BYPASS,
+            0
+        );
+    }
+    if (g_session) {
+        DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_ALL;
+        WinHttpSetOption(g_session, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
+        WinHttpSetTimeouts(g_session, 6000, 8000, 8000, 15000);
+    }
+}
+
+void net_shutdown(void) {
+    if (g_session) {
+        WinHttpCloseHandle(g_session);
+        g_session = NULL;
+    }
+}
+
+static void shrink_stream_to_fit(Tab *t) {
+    if (!t || !t->stream || t->stream_len == 0) return;
+    if (t->stream_cap > t->stream_len + 2048U) {
+        uint8_t *p = (uint8_t *)HeapReAlloc(GetProcessHeap(), 0, t->stream, t->stream_len);
+        if (p) {
+            t->stream = p;
+            t->stream_cap = t->stream_len;
+        }
+    }
+}
+
+static DWORD WINAPI load_worker(LPVOID param) {
+    LoadRequest *req = (LoadRequest *)param;
+    char cur_url[512];
+    lstrcpynA(cur_url, req->url, sizeof(cur_url));
+
+    int is_post = req->is_post;
+    char post_data[512];
+    lstrcpynA(post_data, req->post_data, sizeof(post_data));
+
+    if (!g_session) {
+        EnterCriticalSection(&g_tab_cs);
+        if (app_tab_is_alive(req->tab, req->gen)) {
+            html_render_error(req->tab, cur_url, "WinHTTP session failed to initialize.");
+            req->tab->loading = 0;
+        }
+        LeaveCriticalSection(&g_tab_cs);
+        PostMessageW(req->hwnd, WM_APP_LOAD_COMPLETE, (WPARAM)req->gen, (LPARAM)req->tab);
+        HeapFree(GetProcessHeap(), 0, req);
+        return 0;
+    }
+
+    int redirects = 0;
+    int done = 0;
+
+    while (!done && redirects < 8) {
+        if (req->adblock_enabled && !req->bypass_block_once && adblock_is_blocked_url(cur_url)) {
+            EnterCriticalSection(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                html_render_blocked(req->tab, cur_url, "Matched 4x AdBlock domain/URL rule");
+                if (req->push_history) tab_history_push(req->tab, cur_url);
+                req->tab->loading = 0;
+            }
+            LeaveCriticalSection(&g_tab_cs);
+            done = 1;
+            break;
+        }
+
+        if (req->adblock_enabled) {
+            adblock_clean_url(cur_url);
+        }
+
+        WCHAR wurl[512];
+        MultiByteToWideChar(CP_UTF8, 0, cur_url, -1, wurl, 512);
+
+        URL_COMPONENTS uc;
+        WCHAR host[256] = {0};
+        WCHAR path[512] = {0};
+        memset(&uc, 0, sizeof(uc));
+        uc.dwStructSize = sizeof(uc);
+        uc.lpszHostName = host;
+        uc.dwHostNameLength = 256;
+        uc.lpszUrlPath = path;
+        uc.dwUrlPathLength = 512;
+
+        if (!WinHttpCrackUrl(wurl, 0, 0, &uc)) {
+            EnterCriticalSection(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                html_render_error(req->tab, cur_url, "Invalid URL syntax.");
+                req->tab->loading = 0;
+            }
+            LeaveCriticalSection(&g_tab_cs);
+            done = 1;
+            break;
+        }
+
+        HINTERNET hConn = WinHttpConnect(g_session, host, uc.nPort, 0);
+        if (!hConn) {
+            EnterCriticalSection(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                html_render_error(req->tab, cur_url, "Could not connect to host.");
+                req->tab->loading = 0;
+            }
+            LeaveCriticalSection(&g_tab_cs);
+            done = 1;
+            break;
+        }
+
+        DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+        const WCHAR *verb = is_post ? L"POST" : L"GET";
+        HINTERNET hReq = WinHttpOpenRequest(
+            hConn, verb, path[0] ? path : L"/",
+            NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags
+        );
+
+        if (!hReq) {
+            WinHttpCloseHandle(hConn);
+            EnterCriticalSection(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                html_render_error(req->tab, cur_url, "Failed to open HTTP request.");
+                req->tab->loading = 0;
+            }
+            LeaveCriticalSection(&g_tab_cs);
+            done = 1;
+            break;
+        }
+
+        /* Handle redirects manually so AdBlock inspects every hop */
+        DWORD redir_policy = WINHTTP_DISABLE_REDIRECTS;
+        WinHttpSetOption(hReq, WINHTTP_OPTION_DISABLE_FEATURE, &redir_policy, sizeof(redir_policy));
+
+        const WCHAR *hdrs = is_post
+            ? L"Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            : L"Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5\r\n";
+
+        BOOL sent = WinHttpSendRequest(
+            hReq, hdrs, (DWORD)-1L,
+            is_post ? (LPVOID)post_data : WINHTTP_NO_REQUEST_DATA,
+            is_post ? (DWORD)strlen(post_data) : 0,
+            is_post ? (DWORD)strlen(post_data) : 0,
+            0
+        );
+
+        if (!sent || !WinHttpReceiveResponse(hReq, NULL)) {
+            DWORD err = GetLastError();
+            char msg[128];
+            snprintf(msg, sizeof(msg), "HTTP request failed (Windows error %lu).", (unsigned long)err);
+            WinHttpCloseHandle(hReq);
+            WinHttpCloseHandle(hConn);
+            EnterCriticalSection(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                html_render_error(req->tab, cur_url, msg);
+                req->tab->loading = 0;
+            }
+            LeaveCriticalSection(&g_tab_cs);
+            done = 1;
+            break;
+        }
+
+        DWORD status_code = 0;
+        DWORD sc_len = sizeof(status_code);
+        WinHttpQueryHeaders(
+            hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &sc_len, WINHTTP_NO_HEADER_INDEX
+        );
+
+        if (status_code == 301 || status_code == 302 || status_code == 303 ||
+            status_code == 307 || status_code == 308) {
+            WCHAR wloc[512] = {0};
+            DWORD wloc_sz = sizeof(wloc);
+            if (WinHttpQueryHeaders(hReq, WINHTTP_QUERY_LOCATION,
+                    WINHTTP_HEADER_NAME_BY_INDEX, wloc, &wloc_sz, WINHTTP_NO_HEADER_INDEX)) {
+                char loc[512] = {0};
+                char next_url[512] = {0};
+                WideCharToMultiByte(CP_UTF8, 0, wloc, -1, loc, sizeof(loc), NULL, NULL);
+                url_resolve(cur_url, loc, next_url, sizeof(next_url));
+                WinHttpCloseHandle(hReq);
+                WinHttpCloseHandle(hConn);
+                if (next_url[0]) {
+                    lstrcpynA(cur_url, next_url, sizeof(cur_url));
+                    if (status_code == 301 || status_code == 302 || status_code == 303) {
+                        is_post = 0;
+                        post_data[0] = '\0';
+                    }
+                    redirects++;
+                    continue;
+                }
+            }
+        }
+
+        WCHAR wct[128] = {0};
+        DWORD wct_sz = sizeof(wct);
+        char ct[128] = {0};
+        if (WinHttpQueryHeaders(hReq, WINHTTP_QUERY_CONTENT_TYPE,
+                WINHTTP_HEADER_NAME_BY_INDEX, wct, &wct_sz, WINHTTP_NO_HEADER_INDEX)) {
+            WideCharToMultiByte(CP_UTF8, 0, wct, -1, ct, sizeof(ct), NULL, NULL);
+            for (int k = 0; ct[k]; k++) {
+                if (ct[k] >= 'A' && ct[k] <= 'Z') ct[k] += 32;
+            }
+        }
+
+        int is_utf8 = 1;
+        if (strstr(ct, "iso-8859-1") || strstr(ct, "windows-1252") || strstr(ct, "latin1")) {
+            is_utf8 = 0;
+        }
+
+        int is_plain = (strstr(ct, "text/plain") != NULL || strstr(ct, "application/json") != NULL);
+        int is_binary = (ct[0] && !strstr(ct, "text/") && !strstr(ct, "html") &&
+                         !strstr(ct, "xml") && !strstr(ct, "json"));
+
+        if (is_binary) {
+            char msg[256];
+            snprintf(msg, sizeof(msg),
+                "Unsupported non-text content (%s). Skipped to preserve the 0.5 MB tab RAM limit.",
+                ct);
+            WinHttpCloseHandle(hReq);
+            WinHttpCloseHandle(hConn);
+            EnterCriticalSection(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                lstrcpynA(req->tab->url, cur_url, sizeof(req->tab->url));
+                html_render_error(req->tab, cur_url, msg);
+                req->tab->loading = 0;
+            }
+            LeaveCriticalSection(&g_tab_cs);
+            done = 1;
+            break;
+        }
+
+        /* Stream body into parser in 8 KB stack chunks */
+        HtmlParser hp;
+        EnterCriticalSection(&g_tab_cs);
+        int alive = app_tab_is_alive(req->tab, req->gen);
+        if (alive) {
+            tab_reset_document(req->tab);
+            lstrcpynA(req->tab->url, cur_url, sizeof(req->tab->url));
+            html_parse_begin(&hp, req->tab, cur_url, req->adblock_enabled, is_utf8);
+            if (is_plain) {
+                tab_stream_set_style(req->tab, STY_CODE);
+            }
+        }
+        LeaveCriticalSection(&g_tab_cs);
+
+        if (!alive) {
+            WinHttpCloseHandle(hReq);
+            WinHttpCloseHandle(hConn);
+            done = 1;
+            break;
+        }
+
+        char buf[8192];
+        DWORD bytes_read = 0;
+        int aborted = 0;
+
+        while (WinHttpReadData(hReq, buf, sizeof(buf), &bytes_read) && bytes_read > 0) {
+            EnterCriticalSection(&g_tab_cs);
+            if (!app_tab_is_alive(req->tab, req->gen)) {
+                aborted = 1;
+            } else {
+                if (is_plain) {
+                    req->tab->raw_bytes_read += bytes_read;
+                    for (DWORD bi = 0; bi < bytes_read; bi++) {
+                        if (buf[bi] != '\r') {
+                            if (!tab_stream_putc(req->tab, (uint8_t)buf[bi])) break;
+                        }
+                    }
+                } else {
+                    html_parse_feed(&hp, buf, bytes_read);
+                }
+                if (req->tab->truncated) {
+                    aborted = 1;
+                }
+            }
+            LeaveCriticalSection(&g_tab_cs);
+
+            if (aborted) break;
+        }
+
+        WinHttpCloseHandle(hReq);
+        WinHttpCloseHandle(hConn);
+
+        EnterCriticalSection(&g_tab_cs);
+        if (app_tab_is_alive(req->tab, req->gen)) {
+            if (!is_plain) {
+                html_parse_end(&hp);
+            } else if (!req->tab->title[0]) {
+                lstrcpynA(req->tab->title, cur_url, sizeof(req->tab->title));
+            }
+            shrink_stream_to_fit(req->tab);
+            if (req->push_history) {
+                tab_history_push(req->tab, req->tab->url);
+            }
+            req->tab->loading = 0;
+        }
+        LeaveCriticalSection(&g_tab_cs);
+        done = 1;
+    }
+
+    if (!done) {
+        EnterCriticalSection(&g_tab_cs);
+        if (app_tab_is_alive(req->tab, req->gen)) {
+            html_render_error(req->tab, cur_url, "Too many HTTP redirects.");
+            req->tab->loading = 0;
+        }
+        LeaveCriticalSection(&g_tab_cs);
+    }
+
+    PostMessageW(req->hwnd, WM_APP_LOAD_COMPLETE, (WPARAM)req->gen, (LPARAM)req->tab);
+    HeapFree(GetProcessHeap(), 0, req);
+    return 0;
+}
+
+int net_start_load(const LoadRequest *req_in) {
+    if (!req_in) return 0;
+    LoadRequest *req = (LoadRequest *)HeapAlloc(GetProcessHeap(), 0, sizeof(LoadRequest));
+    if (!req) return 0;
+    *req = *req_in;
+
+    HANDLE th = CreateThread(NULL, 64 * 1024, load_worker, req, 0, NULL);
+    if (!th) {
+        HeapFree(GetProcessHeap(), 0, req);
+        return 0;
+    }
+    CloseHandle(th);
+    return 1;
+}

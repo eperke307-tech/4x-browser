@@ -1,0 +1,15 @@
+# Build outputs & binaries
+build_obj/
+*.exe
+*.o
+*.obj
+*.res
+*.pdb
+
+# Downloaded caches & SDK headers (auto-fetched by build.ps1)
+tools/cache/
+tools/wv2/
+
+# Local test/profile artifacts
+*.log
+*.tmp
