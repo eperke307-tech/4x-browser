@@ -16,9 +16,9 @@
 #include <stddef.h>
 
 #define APP_NAME_W          L"4x Browser"
-#define APP_VERSION_A       "2.0"
+#define APP_VERSION_A       "2.0.1"
 #define HOME_URL            "about:4x"
-#define IDI_KITTY_ICON      1
+#define IDI_APP_ICON        1
 
 /* Hard per-tab RAM limit for 0.5 MB Lite Mode: strictly 512 KB = 524,288 bytes */
 #define TAB_MAX_MEM_BYTES   (512U * 1024U)

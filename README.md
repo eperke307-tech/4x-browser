@@ -1,11 +1,15 @@
 <p align="center">
-  <img src="assets/kitty_logo.png" alt="4x Browser Mascot" width="110" />
+  <img src="assets/4x_logo.png" alt="4x Browser Logo" width="110" />
 </p>
 
 <h1 align="center">4x Browser</h1>
 
 <p align="center">
   Ultra-minimalist, fast, open-source hybrid Windows browser in pure C (~190 KB standalone binary).
+</p>
+
+<p align="center">
+  <a href="https://github.com/eperke307-tech/4x-browser/releases/latest/download/4xBrowser.exe"><strong>Download 4xBrowser.exe (Windows x64)</strong></a>
 </p>
 
 ---
@@ -19,7 +23,7 @@
 - **81,721-Domain Ad & Tracker Blocker:**
   - Compact `98.19 KB` 8-bit XOR filter generated from Peter Lowe's and StevenBlack's open-source blocklists (`tools/gen_adblock.py`).
   - Blocks ad/tracker requests in both WebView2 (`WebResourceRequested`) and Lite Mode (`WinHTTP`), strips tracking query parameters (`utm_*`, `fbclid`, `gclid`, etc.), and injects a YouTube ad-skipper + cosmetic filter.
-- **Minimalist Graphical UI:** Cute kitty mascot icon & `about:4x` start page, dark/light theme toggle, multi-tab strip, and keyboard shortcuts.
+- **Minimalist Graphical UI:** Arch-inspired `4X` logo & `about:4x` start page, dark/light theme toggle, multi-tab strip, and keyboard shortcuts.
 
 ## Shortcuts
 

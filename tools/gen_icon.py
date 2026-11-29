@@ -1,101 +1,143 @@
 #!/usr/bin/env python3
-"""Generate cute minimalist kitty '4x' mascot icon (assets/4x_kitty.ico)."""
+"""Generate Arch-inspired '4X' mascot icon (assets/4x_logo.ico & assets/4x_logo.png)."""
 
 import os
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw
 
-def draw_kitty_master(size=256):
+
+def cubic_bezier(p0, p1, p2, p3, steps=28):
+    pts = []
+    for i in range(steps + 1):
+        t = i / steps
+        mt = 1.0 - t
+        x = (mt**3)*p0[0] + 3*(mt**2)*t*p1[0] + 3*mt*(t**2)*p2[0] + (t**3)*p3[0]
+        y = (mt**3)*p0[1] + 3*(mt**2)*t*p1[1] + 3*mt*(t**2)*p2[1] + (t**3)*p3[1]
+        pts.append((x, y))
+    return pts
+
+
+def arch_peak_points(s):
+    """Return polygon points for an Arch-Linux-style curved peak in [0..256]*s space."""
+    pts = []
+    # Apex down left upper flank to inner-left notch
+    pts += cubic_bezier((128*s, 22*s), (118*s, 48*s), (105*s, 78*s), (86*s, 112*s))
+    # Signature Arch inward slash notch (left)
+    pts.append((121*s, 127*s))
+    pts.append((80*s, 121*s))
+    # Sweeping lower-left leg out to left foot
+    pts += cubic_bezier((80*s, 121*s), (62*s, 156*s), (45*s, 188*s), (30*s, 218*s))
+    # Bottom-left arch curve into inner cutout
+    pts += cubic_bezier((30*s, 218*s), (66*s, 196*s), (95*s, 186*s), (112*s, 184*s))
+    pts += cubic_bezier((112*s, 184*s), (108*s, 148*s), (115*s, 124*s), (128*s, 124*s))
+    # Inner cutout right side down to bottom-right arch curve
+    pts += cubic_bezier((128*s, 124*s), (141*s, 124*s), (148*s, 148*s), (144*s, 184*s))
+    pts += cubic_bezier((144*s, 184*s), (161*s, 186*s), (190*s, 196*s), (226*s, 218*s))
+    # Sweeping lower-right leg up to right notch
+    pts += cubic_bezier((226*s, 218*s), (211*s, 188*s), (194*s, 156*s), (176*s, 121*s))
+    # Matching right inward slash notch
+    pts.append((137*s, 127*s))
+    pts.append((170*s, 112*s))
+    # Right upper flank back to apex
+    pts += cubic_bezier((170*s, 112*s), (151*s, 78*s), (138*s, 48*s), (128*s, 22*s))
+    return pts
+
+
+def draw_sharp_4(d, s, fill):
+    # Crisp geometric '4' built from clean polygons (x: 82..121, y: 158..200)
+    # Vertical stem
+    d.polygon([
+        (107*s, 158*s), (117*s, 158*s),
+        (117*s, 200*s), (107*s, 200*s),
+    ], fill=fill)
+    # Diagonal slope
+    d.polygon([
+        (107*s, 158*s), (116*s, 158*s),
+        (92*s, 189*s), (82*s, 189*s),
+    ], fill=fill)
+    # Horizontal bar
+    d.polygon([
+        (82*s, 181*s), (122*s, 181*s),
+        (122*s, 190*s), (82*s, 190*s),
+    ], fill=fill)
+
+
+def draw_sharp_x(d, s, fill):
+    # Crisp geometric 'X' built from two sharp diagonal bars (x: 134..173, y: 158..200)
+    d.polygon([
+        (134*s, 158*s), (146*s, 158*s),
+        (173*s, 200*s), (161*s, 200*s),
+    ], fill=fill)
+    d.polygon([
+        (161*s, 158*s), (173*s, 158*s),
+        (146*s, 200*s), (134*s, 200*s),
+    ], fill=fill)
+
+
+def draw_arch_4x_master(size=512):
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     s = size / 256.0
 
-    # Rounded dark-navy badge with soft cyan border
+    # Sleek dark rounded badge with Arch cyan border
     pad = int(10 * s)
     d.rounded_rectangle(
         [pad, pad, size - pad, size - pad],
-        radius=int(56 * s),
-        fill=(20, 25, 38, 255),
-        outline=(88, 166, 255, 255),
-        width=max(2, int(8 * s))
+        radius=int(54 * s),
+        fill=(13, 19, 31, 255),
+        outline=(23, 147, 209, 255),
+        width=max(2, int(7 * s)),
     )
 
-    # Outer kitty ears (soft cream-white)
-    left_ear = [(58*s, 118*s), (52*s, 42*s), (112*s, 78*s)]
-    right_ear = [(198*s, 118*s), (204*s, 42*s), (144*s, 78*s)]
-    d.polygon(left_ear, fill=(248, 250, 255, 255))
-    d.polygon(right_ear, fill=(248, 250, 255, 255))
+    # Draw full Arch peak in signature Arch Blue (#1793D1)
+    peak = arch_peak_points(s)
+    d.polygon(peak, fill=(23, 147, 209, 255))
 
-    # Inner pink ears
-    left_inner = [(68*s, 106*s), (64*s, 60*s), (102*s, 84*s)]
-    right_inner = [(188*s, 106*s), (192*s, 60*s), (154*s, 84*s)]
-    d.polygon(left_inner, fill=(255, 148, 194, 255))
-    d.polygon(right_inner, fill=(255, 148, 194, 255))
+    # Lighter cyan highlight facet on the left half of the peak (#38BDF8)
+    peak_mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(peak_mask).polygon(peak, fill=255)
+    left_mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(left_mask).polygon(
+        [(0, 0), (128*s, 0), (128*s, 130*s), (105*s, 256*s), (0, 256*s)],
+        fill=255,
+    )
+    facet_mask = ImageChops.multiply(peak_mask, left_mask)
+    highlight = Image.new("RGBA", (size, size), (56, 189, 248, 255))
+    img.paste(highlight, (0, 0), facet_mask)
 
-    # Cute chubby kitty head
-    d.ellipse([48*s, 68*s, 208*s, 202*s], fill=(248, 250, 255, 255))
+    # Integrated dark badge across the lower arch holding crisp geometric "4X"
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle(
+        [64*s, 145*s, 192*s, 213*s],
+        radius=int(18 * s),
+        fill=(13, 19, 31, 255),
+        outline=(56, 189, 248, 255),
+        width=max(2, int(5.5 * s)),
+    )
 
-    # Rosy blush cheeks
-    d.ellipse([60*s, 134*s, 88*s, 154*s], fill=(255, 168, 204, 180))
-    d.ellipse([168*s, 134*s, 196*s, 154*s], fill=(255, 168, 204, 180))
-
-    # Big cute eyes with white sparkle highlights
-    for ex in (92*s, 164*s):
-        r = 14*s
-        d.ellipse([ex - r, 122*s - r, ex + r, 122*s + r], fill=(26, 31, 46, 255))
-        sr = 5*s
-        d.ellipse([ex - 6*s, 122*s - 8*s, ex - 6*s + 2*sr, 122*s - 8*s + 2*sr], fill=(255, 255, 255, 255))
-        sr2 = 2.5*s
-        d.ellipse([ex + 3*s, 122*s + 2*s, ex + 3*s + 2*sr2, 122*s + 2*s + 2*sr2], fill=(255, 255, 255, 220))
-
-    # Tiny pink triangle nose
-    nose = [(121*s, 138*s), (135*s, 138*s), (128*s, 147*s)]
-    d.polygon(nose, fill=(255, 120, 175, 255))
-
-    # Cute ':3' w-smile
-    lw = max(2, int(4.5 * s))
-    d.arc([109*s, 142*s, 129*s, 159*s], start=10, end=170, fill=(40, 48, 70, 255), width=lw)
-    d.arc([127*s, 142*s, 147*s, 159*s], start=10, end=170, fill=(40, 48, 70, 255), width=lw)
-
-    # Cute whiskers
-    ww = max(1, int(3.5 * s))
-    wcol = (140, 156, 185, 255)
-    d.line([(34*s, 130*s), (68*s, 136*s)], fill=wcol, width=ww)
-    d.line([(32*s, 146*s), (68*s, 146*s)], fill=wcol, width=ww)
-    d.line([(222*s, 130*s), (188*s, 136*s)], fill=wcol, width=ww)
-    d.line([(224*s, 146*s), (188*s, 146*s)], fill=wcol, width=ww)
-
-    # Cute cyan "4x" collar badge at bottom center
-    d.rounded_rectangle([94*s, 178*s, 162*s, 220*s], radius=int(18*s), fill=(88, 166, 255, 255), outline=(20, 25, 38, 255), width=max(2, int(4*s)))
-    # Draw crisp geometric "4x" inside collar badge
-    tc = (20, 25, 38, 255)
-    tw = max(2, int(5.5 * s))
-    # '4'
-    d.line([(116*s, 188*s), (105*s, 203*s), (121*s, 203*s)], fill=tc, width=tw)
-    d.line([(116*s, 188*s), (116*s, 211*s)], fill=tc, width=tw)
-    # 'x'
-    d.line([(132*s, 193*s), (147*s, 210*s)], fill=tc, width=tw)
-    d.line([(147*s, 193*s), (132*s, 210*s)], fill=tc, width=tw)
+    draw_sharp_4(d, s, (248, 250, 255, 255))
+    draw_sharp_x(d, s, (56, 189, 248, 255))
 
     return img
+
 
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     assets = os.path.join(root, "assets")
-    cache = os.path.join(root, "tools", "cache")
     os.makedirs(assets, exist_ok=True)
-    os.makedirs(cache, exist_ok=True)
 
-    master = draw_kitty_master(512)
-    preview_path = os.path.join(assets, "kitty_logo.png")
-    master.resize((128, 128), Image.Resampling.LANCZOS).save(preview_path)
+    master = draw_arch_4x_master(512)
+    preview_path = os.path.join(assets, "4x_logo.png")
+    master.resize((256, 256), Image.Resampling.LANCZOS).save(preview_path)
 
-    ico_path = os.path.join(assets, "4x_kitty.ico")
+    ico_path = os.path.join(assets, "4x_logo.ico")
     # Save compact 32x32 + 16x16 ICO (keeps exe footprint minimal!)
     i32 = master.resize((32, 32), Image.Resampling.LANCZOS)
     i16 = master.resize((16, 16), Image.Resampling.LANCZOS)
     i32.save(ico_path, format="ICO", append_images=[i16])
 
+    print(f"Generated {preview_path}: {os.path.getsize(preview_path)} bytes")
     print(f"Generated {ico_path}: {os.path.getsize(ico_path)} bytes")
+
 
 if __name__ == "__main__":
     main()

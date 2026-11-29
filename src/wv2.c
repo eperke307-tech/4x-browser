@@ -102,7 +102,7 @@ static ULONG STDMETHODCALLTYPE sub_rel(void *This) {
     return h->ref;
 }
 
-/* Cute SVG Kitty Home Page for Full Web Mode */
+/* Arch-inspired 4X Home Page for Full Web Mode */
 static void build_home_html_w(WCHAR *out, size_t out_chars) {
     const char *bg = g_dark_mode ? "#0d1117" : "#f7f9fc";
     const char *card = g_dark_mode ? "#161b22" : "#ffffff";
@@ -134,24 +134,17 @@ static void build_home_html_w(WCHAR *out, size_t out_chars) {
         ".dot{width:10px;height:10px;border-radius:50%%;}"
         "</style></head><body><div class='wrap'>"
         "<svg class='logo' viewBox='0 0 256 256'>"
-        "<rect x='10' y='10' width='236' height='236' rx='56' fill='#141926' stroke='#58a6ff' stroke-width='8'/>"
-        "<polygon points='58,118 52,42 112,78' fill='#f8faff'/>"
-        "<polygon points='198,118 204,42 144,78' fill='#f8faff'/>"
-        "<polygon points='68,106 64,60 102,84' fill='#ff94c2'/>"
-        "<polygon points='188,106 192,60 154,84' fill='#ff94c2'/>"
-        "<ellipse cx='128' cy='135' rx='80' ry='67' fill='#f8faff'/>"
-        "<ellipse cx='74' cy='144' rx='14' ry='10' fill='#ffa8cc' opacity='0.7'/>"
-        "<ellipse cx='182' cy='144' rx='14' ry='10' fill='#ffa8cc' opacity='0.7'/>"
-        "<circle cx='92' cy='122' r='14' fill='#1a1f2e'/><circle cx='87' cy='117' r='5' fill='#fff'/>"
-        "<circle cx='164' cy='122' r='14' fill='#1a1f2e'/><circle cx='159' cy='117' r='5' fill='#fff'/>"
-        "<polygon points='121,138 135,138 128,147' fill='#ff78af'/>"
-        "<path d='M109,149 Q119,161 128,149 Q137,161 147,149' fill='none' stroke='#283046' stroke-width='4.5' stroke-linecap='round'/>"
-        "<line x1='34' y1='130' x2='68' y2='136' stroke='#8c9cb9' stroke-width='3.5' stroke-linecap='round'/>"
-        "<line x1='32' y1='146' x2='68' y2='146' stroke='#8c9cb9' stroke-width='3.5' stroke-linecap='round'/>"
-        "<line x1='222' y1='130' x2='188' y2='136' stroke='#8c9cb9' stroke-width='3.5' stroke-linecap='round'/>"
-        "<line x1='224' y1='146' x2='188' y2='146' stroke='#8c9cb9' stroke-width='3.5' stroke-linecap='round'/>"
-        "<rect x='94' y='178' width='68' height='42' rx='18' fill='#58a6ff' stroke='#141926' stroke-width='4'/>"
-        "<text x='128' y='206' text-anchor='middle' font-size='24' font-weight='800' fill='#141926'>4x</text>"
+        "<defs><clipPath id='al'><polygon points='0,0 128,0 128,130 105,256 0,256'/></clipPath>"
+        "<path id='ap' d='M128,22 C115,55 102,84 86,112 L121,127 L80,121 C60,158 44,190 30,218 C66,196 95,186 112,184 C108,148 115,124 128,124 C141,124 148,148 144,184 C161,186 190,196 226,218 C212,190 196,158 176,121 L137,127 L170,112 C154,84 141,55 128,22 Z'/></defs>"
+        "<rect x='10' y='10' width='236' height='236' rx='54' fill='#0d131f' stroke='#1793d1' stroke-width='7'/>"
+        "<use href='#ap' fill='#1793d1'/>"
+        "<use href='#ap' fill='#38bdf8' clip-path='url(#al)'/>"
+        "<rect x='64' y='145' width='128' height='68' rx='18' fill='#0d131f' stroke='#38bdf8' stroke-width='5.5'/>"
+        "<polygon points='107,158 117,158 117,200 107,200' fill='#f8faff'/>"
+        "<polygon points='107,158 116,158 92,189 82,189' fill='#f8faff'/>"
+        "<polygon points='82,181 122,181 122,190 82,190' fill='#f8faff'/>"
+        "<polygon points='134,158 146,158 173,200 161,200' fill='#38bdf8'/>"
+        "<polygon points='161,158 173,158 146,200 134,200' fill='#38bdf8'/>"
         "</svg>"
         "<h1>4x Browser</h1>"
         "<div class='sub'>Minimalist hybrid browser &bull; Full Web + 0.5 MB Lite Mode</div>"

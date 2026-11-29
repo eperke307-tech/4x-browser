@@ -32,7 +32,7 @@ typedef struct {
 
 typedef enum {
     HIT_NONE = 0,
-    HIT_KITTY,
+    HIT_LOGO,
     HIT_TAB,
     HIT_TAB_CLOSE,
     HIT_TAB_NEW,
@@ -85,7 +85,7 @@ static HBRUSH   g_url_bg_brush = NULL;
 static HCURSOR  g_cur_arrow = NULL;
 static HCURSOR  g_cur_hand = NULL;
 
-static RECT     g_rc_kitty, g_rc_back, g_rc_fwd, g_rc_reload, g_rc_home;
+static RECT     g_rc_logo, g_rc_back, g_rc_fwd, g_rc_reload, g_rc_home;
 static RECT     g_rc_mode, g_rc_adblock, g_rc_theme;
 static RECT     g_rc_tab[TAB_MAX_TABS], g_rc_tab_close[TAB_MAX_TABS], g_rc_tab_new;
 static RECT     g_rc_view, g_rc_status;
@@ -892,56 +892,64 @@ static void draw_label_center(HDC hdc, RECT rc, const WCHAR *txt, FontId fid, CO
     SelectObject(hdc, old);
 }
 
-/* Cute minimalist kitty logo drawn crisply in top-left of tab strip */
-static void draw_kitty_badge(HDC hdc, RECT rc, Palette pal, int hovered) {
+/* Arch-inspired 4X logo drawn crisply in top-left of tab strip */
+static void draw_logo_badge(HDC hdc, RECT rc, Palette pal, int hovered) {
     if (hovered) {
         draw_round_box(hdc, rc, pal.btn_hover, pal.link, S(6));
     }
     int cx = (rc.left + rc.right) / 2;
-    int cy = (rc.top + rc.bottom) / 2 + S(1);
-    int rx = S(9);
-    int ry = S(7);
+    int top = rc.top + S(2);
+    int bot = rc.bottom - S(2);
 
-    HBRUSH white_br = CreateSolidBrush(RGB(245, 248, 255));
-    HBRUSH pink_br = CreateSolidBrush(RGB(255, 140, 190));
-    HPEN outline = CreatePen(PS_SOLID, 1, RGB(40, 48, 70));
-    HPEN obr = (HPEN)SelectObject(hdc, outline);
-    HBRUSH o_br = (HBRUSH)SelectObject(hdc, white_br);
+    HBRUSH arch_r = CreateSolidBrush(RGB(23, 147, 209));
+    HBRUSH arch_l = CreateSolidBrush(RGB(56, 189, 248));
+    HPEN   np     = (HPEN)GetStockObject(NULL_PEN);
+    HPEN   old_p  = (HPEN)SelectObject(hdc, np);
+    HBRUSH old_b  = (HBRUSH)SelectObject(hdc, arch_l);
 
-    POINT le[3] = { {cx - rx + S(1), cy - S(2)}, {cx - rx, cy - ry - S(4)}, {cx - S(2), cy - ry + S(1)} };
-    POINT re[3] = { {cx + rx - S(1), cy - S(2)}, {cx + rx, cy - ry - S(4)}, {cx + S(2), cy - ry + S(1)} };
-    Polygon(hdc, le, 3);
-    Polygon(hdc, re, 3);
+    /* Left cyan facet of Arch peak */
+    POINT left_peak[5] = {
+        { cx, top },
+        { cx - S(5), top + S(8) },
+        { cx - S(2), top + S(10) },
+        { cx - S(11), bot },
+        { cx, bot - S(5) }
+    };
+    Polygon(hdc, left_peak, 5);
 
-    Ellipse(hdc, cx - rx, cy - ry, cx + rx, cy + ry);
+    /* Right deeper Arch-blue facet */
+    SelectObject(hdc, arch_r);
+    POINT right_peak[5] = {
+        { cx, top },
+        { cx + S(5), top + S(8) },
+        { cx + S(2), top + S(10) },
+        { cx + S(11), bot },
+        { cx, bot - S(5) }
+    };
+    Polygon(hdc, right_peak, 5);
 
-    /* Pink inner ears + tiny nose */
-    SelectObject(hdc, pink_br);
-    POINT ile[3] = { {cx - rx + S(3), cy - S(3)}, {cx - rx + S(2), cy - ry - S(1)}, {cx - S(4), cy - ry + S(2)} };
-    POINT ire[3] = { {cx + rx - S(3), cy - S(3)}, {cx + rx - S(2), cy - ry - S(1)}, {cx + S(4), cy - ry + S(2)} };
-    HPEN np = (HPEN)GetStockObject(NULL_PEN);
-    SelectObject(hdc, np);
-    Polygon(hdc, ile, 3);
-    Polygon(hdc, ire, 3);
+    /* Lower pill badge holding crisp "4X" */
+    RECT pill = { cx - S(10), top + S(10), cx + S(10), bot };
+    draw_round_box(hdc, pill, RGB(13, 19, 31), RGB(56, 189, 248), S(4));
 
-    /* Cute eyes */
-    HBRUSH eye_br = CreateSolidBrush(RGB(22, 26, 38));
-    SelectObject(hdc, eye_br);
-    int er = S(2);
-    if (er < 2) er = 2;
-    Ellipse(hdc, cx - S(4) - er/2, cy - S(1) - er/2, cx - S(4) + er/2 + 1, cy - S(1) + er/2 + 1);
-    Ellipse(hdc, cx + S(4) - er/2, cy - S(1) - er/2, cx + S(4) + er/2 + 1, cy - S(1) + er/2 + 1);
+    HFONT fnt = CreateFontW(-S(9), 0, 0, 0, FW_EXTRABOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    HFONT old_f = (HFONT)SelectObject(hdc, fnt);
+    SetBkMode(hdc, TRANSPARENT);
+    RECT r4 = { pill.left + S(1), pill.top, cx, pill.bottom };
+    RECT rx = { cx, pill.top, pill.right - S(1), pill.bottom };
+    SetTextColor(hdc, RGB(248, 250, 255));
+    DrawTextW(hdc, L"4", 1, &r4, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SetTextColor(hdc, RGB(56, 189, 248));
+    DrawTextW(hdc, L"X", 1, &rx, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
-    /* Tiny pink nose */
-    SelectObject(hdc, pink_br);
-    Ellipse(hdc, cx - 1, cy + S(1), cx + 2, cy + S(3));
-
-    SelectObject(hdc, obr);
-    SelectObject(hdc, o_br);
-    DeleteObject(white_br);
-    DeleteObject(pink_br);
-    DeleteObject(eye_br);
-    DeleteObject(outline);
+    SelectObject(hdc, old_f);
+    SelectObject(hdc, old_p);
+    SelectObject(hdc, old_b);
+    DeleteObject(fnt);
+    DeleteObject(arch_r);
+    DeleteObject(arch_l);
 }
 
 static void paint_all(HWND hwnd) {
@@ -989,9 +997,9 @@ static void paint_all(HWND hwnd) {
     RECT rc_chrome = {0, 0, w, tab_h + nav_h};
     fill_rect_color(g_memdc, rc_chrome, pal.chrome);
 
-    /* Cute kitty mascot badge in tab bar */
-    g_rc_kitty = (RECT){ S(6), S(3), S(36), tab_h - S(2) };
-    draw_kitty_badge(g_memdc, g_rc_kitty, pal, g_hover.kind == HIT_KITTY);
+    /* Arch-inspired 4X badge in tab bar */
+    g_rc_logo = (RECT){ S(6), S(3), S(36), tab_h - S(2) };
+    draw_logo_badge(g_memdc, g_rc_logo, pal, g_hover.kind == HIT_LOGO);
 
     /* Tab strip */
     int tx = S(42);
@@ -1371,7 +1379,7 @@ static HitResult hit_test(int x, int y) {
     HitResult hr = { HIT_NONE, 0, 0xFFFFFFFFU };
     POINT pt = { x, y };
 
-    if (PtInRect(&g_rc_kitty, pt)) { hr.kind = HIT_KITTY; return hr; }
+    if (PtInRect(&g_rc_logo, pt)) { hr.kind = HIT_LOGO; return hr; }
     for (int i = 0; i < g_tab_count; i++) {
         if (PtInRect(&g_rc_tab_close[i], pt)) {
             hr.kind = HIT_TAB_CLOSE; hr.index = i; return hr;
@@ -1616,7 +1624,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (hr.kind != HIT_INPUT) hide_inline_edit();
 
         switch (hr.kind) {
-        case HIT_KITTY:
+        case HIT_LOGO:
         case HIT_HOME:
             navigate_tab(t, HOME_URL, 1, 0, NULL);
             break;
@@ -1858,7 +1866,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmdLine, int nShow) {
     query_exe_size();
     net_init();
 
-    HICON hIcon = LoadIconW(hInst, MAKEINTRESOURCEW(IDI_KITTY_ICON));
+    HICON hIcon = LoadIconW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON));
     if (!hIcon) hIcon = LoadIconW(NULL, IDI_APPLICATION);
 
     WNDCLASSW wc = {0};

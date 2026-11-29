@@ -43,8 +43,8 @@ if ($UpdateAdblock -or -not (Test-Path "$root\src\adblock_data.h")) {
     & $py "$root\tools\gen_adblock.py"
 }
 
-if (-not (Test-Path "$root\assets\4x_kitty.ico")) {
-    if (-not $py) { throw "Python is required to generate 4x_kitty.ico" }
+if (-not (Test-Path "$root\assets\4x_logo.ico")) {
+    if (-not $py) { throw "Python is required to generate 4x_logo.ico" }
     & $py "$root\tools\gen_icon.py"
 }
 
