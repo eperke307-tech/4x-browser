@@ -48,6 +48,18 @@ CORE_AD_DOMAINS = [
     "exoclick.com", "juicyads.com", "trafficjunky.com", "adsterra.com",
     "hilltopads.net", "clickadu.com", "mgid.com", "adblade.com", "buysellads.com",
     "carbonads.com", "srv.carbonads.net", "ethicalads.io", "media.ethicalads.io",
+    "fingerprintjs.com", "fpjs.io", "fpcdn.io", "api.fpjs.io",
+    "fullstory.com", "rs.fullstory.com", "logrocket.com", "cdn.logrocket.io",
+    "mouseflow.com", "crazyegg.com", "luckyorange.com", "browser-intake-datadoghq.com",
+    "sentry-cdn.com", "cdn.amplitude.com", "cdn.mxpnl.com", "cdn.segment.com",
+    "vortex.data.microsoft.com", "watson.telemetry.microsoft.com",
+    "settings-win.data.microsoft.com", "telemetry.mozilla.org",
+    "ads.youtube.com", "ad.youtube.com", "s0.2mdn.net", "tr.snapchat.com",
+    "sc-static.net", "snap.licdn.com", "fundingchoicesmessages.google.com",
+    "omtrdc.net", "demdex.net", "dpm.demdex.net", "everesttech.net", "krxd.net",
+    "bluekai.com", "crwdcntrl.net", "exelator.com", "rlcdn.com", "mathtag.com",
+    "tapad.com", "app.link", "bnc.lt", "onelink.me", "sourcepoint.mgr.consensu.org",
+    "sdk.privacy-center.org", "cdn.privacy-mgmt.com", "geolocation.onetrust.com",
 ]
 
 SAFE_DOMAINS = {
@@ -90,11 +102,12 @@ def mix64(x: int) -> int:
     return (x ^ (x >> 31)) & 0xFFFFFFFFFFFFFFFF
 
 
-def key_slots(k: int, seed: int, block_len: int):
+def key_slots(k: int, seed: int, seg_len: int, seg_limit: int):
     h = mix64(k + seed)
-    h0 = h % block_len
-    h1 = block_len + (mix64(h ^ 0x9E3779B97F4A7C15) % block_len)
-    h2 = 2 * block_len + (mix64(h ^ 0xBF58476D1CE4E5B9) % block_len)
+    seg = (((h >> 32) * seg_limit) >> 32)
+    h0 = seg * seg_len + (h & (seg_len - 1))
+    h1 = (seg + 1) * seg_len + (mix64(h ^ 0x9E3779B97F4A7C15) & (seg_len - 1))
+    h2 = (seg + 2) * seg_len + (mix64(h ^ 0xBF58476D1CE4E5B9) & (seg_len - 1))
     fp = mix64(h ^ 0x94D049BB133111EB) & 0xFF
     return h0, h1, h2, fp
 
@@ -159,18 +172,29 @@ def build_xor8(domains: list[str]):
     safe_keys = [mix64(fnv1a_64(d)) for d in SAFE_DOMAINS]
     n = len(keys)
 
-    block_len = (int(1.23 * n) + 32 + 2) // 3
-    size = 3 * block_len
+    seg_len = 1024
+    num_segs = (int(1.12 * n) + 3 * seg_len - 1) // seg_len
+    if num_segs < 4:
+        num_segs = 4
+    seg_limit = num_segs - 2
+    size = num_segs * seg_len
 
-    print(f"[gen_adblock] Domains: {len(domains)}, unique hashes: {n}, block_len: {block_len}, total slots: {size} ({size} bytes)")
+    print(f"[gen_adblock] Domains: {len(domains)}, unique hashes: {n}, seg_len: {seg_len}, seg_limit: {seg_limit}, total slots: {size} ({size} bytes)")
 
     seed = 0x4E5842524F575331
+    tries = 0
     while True:
+        tries += 1
+        if tries > 24:
+            num_segs += 1
+            seg_limit = num_segs - 2
+            size = num_segs * seg_len
+            tries = 0
         t2count = [0] * size
         t2hash = [0] * size
 
         for k in keys:
-            h0, h1, h2, _ = key_slots(k, seed, block_len)
+            h0, h1, h2, _ = key_slots(k, seed, seg_len, seg_limit)
             t2count[h0] += 1
             t2hash[h0] ^= k
             t2count[h1] += 1
@@ -186,7 +210,7 @@ def build_xor8(domains: list[str]):
                 continue
             k = t2hash[idx]
             stack.append((k, idx))
-            h0, h1, h2, _ = key_slots(k, seed, block_len)
+            h0, h1, h2, _ = key_slots(k, seed, seg_len, seg_limit)
             for s in (h0, h1, h2):
                 t2count[s] -= 1
                 t2hash[s] ^= k
@@ -199,13 +223,13 @@ def build_xor8(domains: list[str]):
 
         table = [0] * size
         for k, idx in reversed(stack):
-            h0, h1, h2, fp = key_slots(k, seed, block_len)
+            h0, h1, h2, fp = key_slots(k, seed, seg_len, seg_limit)
             table[idx] = fp ^ table[h0] ^ table[h1] ^ table[h2]
 
         # Verify 0 safe domain collisions
         safe_hit = False
         for sk in safe_keys:
-            h0, h1, h2, fp = key_slots(sk, seed, block_len)
+            h0, h1, h2, fp = key_slots(sk, seed, seg_len, seg_limit)
             if (table[h0] ^ table[h1] ^ table[h2]) == fp:
                 safe_hit = True
                 break
@@ -216,24 +240,25 @@ def build_xor8(domains: list[str]):
 
         # Verify 100% recall on all keys
         for k in keys:
-            h0, h1, h2, fp = key_slots(k, seed, block_len)
+            h0, h1, h2, fp = key_slots(k, seed, seg_len, seg_limit)
             assert (table[h0] ^ table[h1] ^ table[h2]) == fp
 
-        return seed, block_len, size, len(domains), table
+        return seed, seg_len, seg_limit, len(domains), table
 
 
 def pack_xor8(table: list[int]) -> bytes:
     return bytes(x & 0xFF for x in table)
 
 
-def write_header(out_path: str, seed: int, block_len: int, domain_count: int, packed: bytes):
+def write_header(out_path: str, seed: int, seg_len: int, seg_limit: int, domain_count: int, packed: bytes):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         f.write("/* Auto-generated by tools/gen_adblock.py - do not edit manually */\n")
         f.write("#ifndef ADBLOCK_DATA_H\n#define ADBLOCK_DATA_H\n\n")
         f.write("#include <stdint.h>\n\n")
         f.write(f"#define ADBLOCK_SEED 0x{seed:016X}ULL\n")
-        f.write(f"#define ADBLOCK_BLOCK_LEN {block_len}U\n")
+        f.write(f"#define ADBLOCK_SEG_LEN {seg_len}U\n")
+        f.write(f"#define ADBLOCK_SEG_LIMIT {seg_limit}U\n")
         f.write(f"#define ADBLOCK_DOMAIN_COUNT {domain_count}U\n")
         f.write(f"#define ADBLOCK_PACKED_BYTES {len(packed)}U\n\n")
         f.write("static const uint8_t g_adblock_xor8[ADBLOCK_PACKED_BYTES] = {\n")
@@ -248,9 +273,9 @@ def main():
     cache_dir = os.path.join(root, "tools", "cache")
     out_path = os.path.join(root, "src", "adblock_data.h")
     domains = fetch_domains(cache_dir)
-    seed, block_len, size, count, table = build_xor8(domains)
+    seed, seg_len, seg_limit, count, table = build_xor8(domains)
     packed = pack_xor8(table)
-    write_header(out_path, seed, block_len, count, packed)
+    write_header(out_path, seed, seg_len, seg_limit, count, packed)
     print(f"[gen_adblock] Success! Seed=0x{seed:016X}, packed={len(packed)} bytes ({len(packed)/1024:.2f} KB), domains={count}")
 
 

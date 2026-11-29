@@ -35,8 +35,8 @@ jobs:
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           gcc -O2 -Wall -Wextra -Werror -D__USE_MINGW_ANSI_STDIO=0 -DTEST_OFFLINE_ONLY `
-            tests\test_core.c src\tab.c src\adblock.c src\html.c src\net.c `
-            -o tests\test_core.exe -lwinhttp -luser32 -lkernel32
+            tests\test_core.c src\tab.c src\adblock.c src\html.c src\net.c src\vault.c `
+            -o tests\test_core.exe -lwinhttp -lbcrypt -luser32 -lkernel32
           .\tests\test_core.exe
           Remove-Item tests\test_core.exe -Force
 

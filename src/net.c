@@ -18,7 +18,7 @@ static HINTERNET g_session = NULL;
 
 void net_init(void) {
     g_session = WinHttpOpen(
-        L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) 4xBrowser/1.0",
+        L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,
@@ -26,7 +26,7 @@ void net_init(void) {
     );
     if (!g_session) {
         g_session = WinHttpOpen(
-            L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) 4xBrowser/1.0",
+            L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
             WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS,
@@ -36,6 +36,11 @@ void net_init(void) {
     if (g_session) {
         DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_ALL;
         WinHttpSetOption(g_session, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
+        DWORD tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+        if (!WinHttpSetOption(g_session, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof(tls))) {
+            tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+            WinHttpSetOption(g_session, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof(tls));
+        }
         WinHttpSetTimeouts(g_session, 6000, 8000, 8000, 15000);
     }
 }
@@ -81,8 +86,21 @@ static DWORD WINAPI load_worker(LPVOID param) {
 
     int redirects = 0;
     int done = 0;
+    int initial_local = -1;
 
     while (!done && redirects < 8) {
+        if (!url_is_safe_scheme(cur_url) ||
+            (_strnicmp(cur_url, "http://", 7) != 0 && _strnicmp(cur_url, "https://", 8) != 0)) {
+            EnterCriticalSection(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                html_render_error(req->tab, cur_url, "Blocked unsafe URL scheme.");
+                req->tab->loading = 0;
+            }
+            LeaveCriticalSection(&g_tab_cs);
+            done = 1;
+            break;
+        }
+
         if (req->adblock_enabled && !req->bypass_block_once && adblock_is_blocked_url(cur_url)) {
             EnterCriticalSection(&g_tab_cs);
             if (app_tab_is_alive(req->tab, req->gen)) {
@@ -105,17 +123,41 @@ static DWORD WINAPI load_worker(LPVOID param) {
         URL_COMPONENTS uc;
         WCHAR host[256] = {0};
         WCHAR path[512] = {0};
+        WCHAR user[64] = {0};
+        WCHAR pass[64] = {0};
         memset(&uc, 0, sizeof(uc));
         uc.dwStructSize = sizeof(uc);
         uc.lpszHostName = host;
         uc.dwHostNameLength = 256;
         uc.lpszUrlPath = path;
         uc.dwUrlPathLength = 512;
+        uc.lpszUserName = user;
+        uc.dwUserNameLength = 64;
+        uc.lpszPassword = pass;
+        uc.dwPasswordLength = 64;
 
-        if (!WinHttpCrackUrl(wurl, 0, 0, &uc)) {
+        if (!WinHttpCrackUrl(wurl, 0, 0, &uc) ||
+            (uc.nScheme != INTERNET_SCHEME_HTTP && uc.nScheme != INTERNET_SCHEME_HTTPS) ||
+            !host[0] || user[0] || pass[0]) {
             EnterCriticalSection(&g_tab_cs);
             if (app_tab_is_alive(req->tab, req->gen)) {
-                html_render_error(req->tab, cur_url, "Invalid URL syntax.");
+                html_render_error(req->tab, cur_url, "Invalid or unsafe URL syntax.");
+                req->tab->loading = 0;
+            }
+            LeaveCriticalSection(&g_tab_cs);
+            done = 1;
+            break;
+        }
+
+        char host_u8[256] = {0};
+        WideCharToMultiByte(CP_UTF8, 0, host, -1, host_u8, sizeof(host_u8), NULL, NULL);
+        int is_local = url_is_local_host(host_u8);
+        if (initial_local < 0) {
+            initial_local = is_local;
+        } else if (!initial_local && is_local) {
+            EnterCriticalSection(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                html_render_blocked(req->tab, cur_url, "Blocked external redirect to local network address");
                 req->tab->loading = 0;
             }
             LeaveCriticalSection(&g_tab_cs);
@@ -154,13 +196,13 @@ static DWORD WINAPI load_worker(LPVOID param) {
             break;
         }
 
-        /* Handle redirects manually so AdBlock inspects every hop */
-        DWORD redir_policy = WINHTTP_DISABLE_REDIRECTS;
-        WinHttpSetOption(hReq, WINHTTP_OPTION_DISABLE_FEATURE, &redir_policy, sizeof(redir_policy));
+        /* Disable automatic redirects, cross-site cookies, and NTLM/Negotiate auth challenges */
+        DWORD dis_policy = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+        WinHttpSetOption(hReq, WINHTTP_OPTION_DISABLE_FEATURE, &dis_policy, sizeof(dis_policy));
 
         const WCHAR *hdrs = is_post
-            ? L"Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5\r\nContent-Type: application/x-www-form-urlencoded\r\n"
-            : L"Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5\r\n";
+            ? L"Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5\r\nDNT: 1\r\nSec-GPC: 1\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            : L"Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5\r\nDNT: 1\r\nSec-GPC: 1\r\n";
 
         BOOL sent = WinHttpSendRequest(
             hReq, hdrs, (DWORD)-1L,
@@ -205,15 +247,24 @@ static DWORD WINAPI load_worker(LPVOID param) {
                 url_resolve(cur_url, loc, next_url, sizeof(next_url));
                 WinHttpCloseHandle(hReq);
                 WinHttpCloseHandle(hConn);
-                if (next_url[0]) {
-                    lstrcpynA(cur_url, next_url, sizeof(cur_url));
-                    if (status_code == 301 || status_code == 302 || status_code == 303) {
+                if (next_url[0] && (_strnicmp(next_url, "http://", 7) == 0 || _strnicmp(next_url, "https://", 8) == 0)) {
+                    if (status_code == 301 || status_code == 302 || status_code == 303 ||
+                        (_strnicmp(cur_url, "https://", 8) == 0 && _strnicmp(next_url, "http://", 7) == 0)) {
                         is_post = 0;
                         post_data[0] = '\0';
                     }
+                    lstrcpynA(cur_url, next_url, sizeof(cur_url));
                     redirects++;
                     continue;
                 }
+                EnterCriticalSection(&g_tab_cs);
+                if (app_tab_is_alive(req->tab, req->gen)) {
+                    html_render_error(req->tab, next_url[0] ? next_url : cur_url, "Blocked unsafe redirect target.");
+                    req->tab->loading = 0;
+                }
+                LeaveCriticalSection(&g_tab_cs);
+                done = 1;
+                break;
             }
         }
 
@@ -279,8 +330,23 @@ static DWORD WINAPI load_worker(LPVOID param) {
         char buf[8192];
         DWORD bytes_read = 0;
         int aborted = 0;
+        int binary_aborted = 0;
+        int first_chunk = 1;
 
         while (WinHttpReadData(hReq, buf, sizeof(buf), &bytes_read) && bytes_read > 0) {
+            if (first_chunk) {
+                first_chunk = 0;
+                if (!ct[0] && memchr(buf, '\0', bytes_read) != NULL) {
+                    EnterCriticalSection(&g_tab_cs);
+                    if (app_tab_is_alive(req->tab, req->gen)) {
+                        html_render_error(req->tab, cur_url, "Binary content skipped to preserve safety and the 0.5 MB tab RAM limit.");
+                        req->tab->loading = 0;
+                    }
+                    LeaveCriticalSection(&g_tab_cs);
+                    binary_aborted = 1;
+                    break;
+                }
+            }
             EnterCriticalSection(&g_tab_cs);
             if (!app_tab_is_alive(req->tab, req->gen)) {
                 aborted = 1;
@@ -307,20 +373,22 @@ static DWORD WINAPI load_worker(LPVOID param) {
         WinHttpCloseHandle(hReq);
         WinHttpCloseHandle(hConn);
 
-        EnterCriticalSection(&g_tab_cs);
-        if (app_tab_is_alive(req->tab, req->gen)) {
-            if (!is_plain) {
-                html_parse_end(&hp);
-            } else if (!req->tab->title[0]) {
-                lstrcpynA(req->tab->title, cur_url, sizeof(req->tab->title));
+        if (!binary_aborted) {
+            EnterCriticalSection(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                if (!is_plain) {
+                    html_parse_end(&hp);
+                } else if (!req->tab->title[0]) {
+                    lstrcpynA(req->tab->title, cur_url, sizeof(req->tab->title));
+                }
+                shrink_stream_to_fit(req->tab);
+                if (req->push_history) {
+                    tab_history_push(req->tab, req->tab->url);
+                }
+                req->tab->loading = 0;
             }
-            shrink_stream_to_fit(req->tab);
-            if (req->push_history) {
-                tab_history_push(req->tab, req->tab->url);
-            }
-            req->tab->loading = 0;
+            LeaveCriticalSection(&g_tab_cs);
         }
-        LeaveCriticalSection(&g_tab_cs);
         done = 1;
     }
 

@@ -5,7 +5,7 @@
 <h1 align="center">4x Browser</h1>
 
 <p align="center">
-  Ultra-minimalist, fast, open-source hybrid Windows browser in pure C (~190 KB standalone binary).
+  Ultra-minimalist, hardened, untraceable hybrid Windows browser in pure C (~208 KB standalone binary).
 </p>
 
 <p align="center">
@@ -16,13 +16,19 @@
 
 ## Features
 
-- **Tiny Standalone Binary (`< 210 KB`):** Compiles into a single Win32 executable (`4xBrowser.exe`) with no bundled browser runtime bloat.
+- **Tiny Hardened Binary (`< 210 KB`):** Compiles into a single Win32 executable (`4xBrowser.exe`) with ASLR, High-Entropy VA, DEP/NX, Stack Protector (`-fstack-protector-strong`), heap corruption termination, and CWD DLL-hijack mitigation.
+- **Untraceable Mode (Zero-Trace by Default):**
+  - **Ephemeral InPrivate Sessions:** Full Web Mode launches in WebView2 `InPrivate` mode inside a per-PID temp folder deleted on exit, with Strict Tracking Prevention and disabled browser password autosave/autofill.
+  - **Anti-Fingerprinting Shield:** Session-randomized Canvas & AudioContext noise, masked WebGL GPU strings, normalized `hardwareConcurrency` / `deviceMemory`, neutralized `navigator.sendBeacon` & `getBattery()`, WebRTC LAN IP candidate filtering, `DNT: 1` / `Sec-GPC: 1`, and cross-origin `Referer` stripping.
+  - **1-Click Session Wipe (`Wipe` / `Ctrl+Shift+Del`):** Instantly nukes open tabs, RAM history, clipboard, and locks the Vault.
+- **Encrypted Safe Password Vault (`Vault` / `Ctrl+Shift+V`):**
+  - First-launch Master Password setup (`min 8 chars`), encrypted locally using **AES-256-GCM** + **PBKDF2-HMAC-SHA256** (`200,000` iterations, Windows CNG `bcrypt`).
+  - Built-in CSPRNG 20-character strong password generator, brute-force cooldown, 5-minute auto-lock, `SecureZeroMemory` wiping, and 20-second clipboard auto-clear.
 - **Hybrid Dual-Engine Architecture (1-click toggle):**
   - **Full Web Mode (WebView2):** Uses Windows's preinstalled Microsoft Edge WebView2 runtime so **YouTube**, modern JS web apps, video/audio, fullscreen playback, and full CSS work smoothly.
-  - **0.5 MB Lite Mode:** Built-in native C streaming HTML/UTF-8 reader engine with a **hard 512 KB (0.50 MB) per-tab memory arena cap** (`tab.c`) for ultra-low-RAM reading on articles, Wikipedia, and docs.
-- **81,721-Domain Ad & Tracker Blocker:**
-  - Compact `98.19 KB` 8-bit XOR filter generated from Peter Lowe's and StevenBlack's open-source blocklists (`tools/gen_adblock.py`).
-  - Blocks ad/tracker requests in both WebView2 (`WebResourceRequested`) and Lite Mode (`WinHTTP`), strips tracking query parameters (`utm_*`, `fbclid`, `gclid`, etc.), and injects a YouTube ad-skipper + cosmetic filter.
+  - **0.5 MB Lite Mode:** Built-in native C streaming HTML/UTF-8 reader engine over TLS 1.2/1.3 (cookies & NTLM auth disabled, SSRF redirect protection, XSS escaping, scheme allowlist) with a **hard 512 KB (0.50 MB) per-tab memory arena cap** (`tab.c`).
+- **81,736-Domain Ad, Tracker & Telemetry Blocker (`92.00 KB` Binary Fuse Filter):**
+  - Blocks ad/tracker/telemetry/fingerprinting requests, strips tracking query parameters (`utm_*`, `fbclid`, `gclid`, `_ga`, YouTube/Spotify `si`, etc.), blocks `PING`/`CSP_REPORT` beacons, hides cookie banners, and injects a YouTube ad-skipper.
 - **Minimalist Graphical UI:** Arch-inspired `4X` logo & `about:4x` start page, dark/light theme toggle, multi-tab strip, and keyboard shortcuts.
 
 ## Shortcuts
@@ -33,6 +39,8 @@
 | `Ctrl+T` | New tab |
 | `Ctrl+W` | Close current tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch tabs |
+| `Ctrl+Shift+V` | Open / Unlock Safe Password Vault |
+| `Ctrl+Shift+Del` | Wipe Session (clear tabs, clipboard & lock Vault) |
 | `F5` / `Ctrl+R` | Reload |
 | `Alt+Left` / `Alt+Right` | Back / Forward |
 | `Middle-click` / `Ctrl+Click` (Lite) | Open link in new tab |

@@ -45,7 +45,9 @@ static void test_adblock(void) {
         "googlesyndication.com", "pagead2.googlesyndication.com",
         "googleadservices.com", "google-analytics.com",
         "connect.facebook.net", "taboola.com", "cdn.taboola.com",
-        "outbrain.com", "adnxs.com", "criteo.com", "scorecardresearch.com"
+        "outbrain.com", "adnxs.com", "criteo.com", "scorecardresearch.com",
+        "fingerprintjs.com", "fpjs.io", "fullstory.com", "clarity.ms",
+        "vortex.data.microsoft.com", "ads.youtube.com", "ads.google.com", "adservice.google.com"
     };
     for (size_t i = 0; i < sizeof(blocked_hosts) / sizeof(blocked_hosts[0]); i++) {
         assert(adblock_is_blocked_host(blocked_hosts[i]) == 1);
@@ -54,7 +56,8 @@ static void test_adblock(void) {
     const char *safe_hosts[] = {
         "example.com", "en.wikipedia.org", "hu.wikipedia.org",
         "github.com", "duckduckgo.com", "lite.duckduckgo.com",
-        "news.ycombinator.com", "text.npr.org", "telex.hu", "google.com"
+        "news.ycombinator.com", "text.npr.org", "telex.hu", "google.com",
+        "www.youtube.com", "www.google.com", "www.reddit.com"
     };
     for (size_t i = 0; i < sizeof(safe_hosts) / sizeof(safe_hosts[0]); i++) {
         assert(adblock_is_blocked_host(safe_hosts[i]) == 0);
@@ -62,7 +65,10 @@ static void test_adblock(void) {
 
     assert(adblock_is_blocked_url("https://example.com/pagead/js/adsbygoogle.js") == 1);
     assert(adblock_is_blocked_url("https://example.com/gtag/js?id=G-123") == 1);
+    assert(adblock_is_blocked_url("https://example.com/g/collect?v=2") == 1);
+    assert(adblock_is_blocked_url("https://example.com/fp.js") == 1);
     assert(adblock_is_blocked_url("https://example.com/articles/hello") == 0);
+    assert(adblock_is_blocked_url("https://en.wikipedia.org/wiki/Collection") == 0);
 
     /* YouTube & Google CDN safety + ad endpoint blocking */
     assert(adblock_is_blocked_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ") == 0);
@@ -71,16 +77,23 @@ static void test_adblock(void) {
     assert(adblock_is_blocked_url("https://www.youtube.com/api/stats/ads?ad_type=video") == 1);
     assert(adblock_is_blocked_url("https://www.youtube.com/pagead/viewthroughconversion/123/") == 1);
     assert(adblock_is_blocked_url("https://www.youtube.com/youtubei/v1/player/ad_break") == 1);
+    assert(adblock_is_blocked_url("https://www.youtube.com/youtubei/v1/log_event") == 1);
     assert(adblock_is_blocked_url("https://rr3---sn-4g5e6nze.googlevideo.com/videoplayback?expire=999&oad=1") == 1);
 
-    char url[512] = "https://example.com/post?id=42&utm_source=twitter&fbclid=XYZ123&gclid=999#comments";
+    char url[512] = "https://example.com/post?id=42&utm_source=twitter&fbclid=XYZ123&gclid=999&_ga=1.2#comments";
     int stripped = adblock_clean_url(url);
-    assert(stripped == 3);
+    assert(stripped == 4);
     assert(strcmp(url, "https://example.com/post?id=42#comments") == 0);
+
+    char yt_share[512] = "https://youtu.be/dQw4w9WgXcQ?si=track123&t=10";
+    assert(adblock_clean_url(yt_share) == 1);
+    assert(strcmp(yt_share, "https://youtu.be/dQw4w9WgXcQ?t=10") == 0);
 
     assert(adblock_is_cosmetic_ad("ad-banner") == 1);
     assert(adblock_is_cosmetic_ad("wrapper onetrust-banner-sdk") == 1);
     assert(adblock_is_cosmetic_ad("taboola-below-article") == 1);
+    assert(adblock_is_cosmetic_ad("qc-cmp2-container") == 1);
+    assert(adblock_is_cosmetic_ad("cc-window") == 1);
     assert(adblock_is_cosmetic_ad("header thread-reader shadow-box breadcrumb") == 0);
     printf("[PASS] AdBlock tests\n");
 }
@@ -119,6 +132,9 @@ static void test_tab_ram_cap(void) {
            (unsigned)tab_mem_allocated(t), (unsigned)TAB_MAX_MEM_BYTES);
     assert(tab_mem_allocated(t) <= TAB_MAX_MEM_BYTES);
 
+    tab_reset_document(t);
+    assert(tab_stream_append(t, "x", 0xFFFFFFFFU) == 0);
+    assert(tab_mem_allocated(t) <= TAB_MAX_MEM_BYTES);
     tab_reset_document(t);
     assert(tab_mem_allocated(t) == sizeof(Tab));
     tab_destroy(t);
@@ -166,6 +182,98 @@ static void test_html_parser_and_urls(void) {
 
     tab_destroy(t);
     printf("[PASS] HTML parser, UTF-8, rawtext & cosmetic adblock tests\n");
+}
+
+static void test_security_and_vault(void) {
+    char out[512];
+    assert(url_is_safe_scheme("https://example.com/") == 1);
+    assert(url_is_safe_scheme("http://localhost:8080/test") == 1);
+    assert(url_is_safe_scheme("about:4x") == 1);
+    assert(url_is_safe_scheme("javascript:alert(1)") == 0);
+    assert(url_is_safe_scheme("file:///C:/Windows/win.ini") == 0);
+    assert(url_is_safe_scheme("data:text/html,<script>alert(1)</script>") == 0);
+    assert(url_is_safe_scheme("ms-msdt:/id") == 0);
+    assert(url_is_safe_scheme("https://evil.com/\r\nX") == 0);
+
+    url_resolve("https://example.com/", "javascript:alert(1)", out, sizeof(out));
+    assert(out[0] == '\0');
+    url_resolve("https://example.com/", "java\tscript:alert(1)", out, sizeof(out));
+    assert(out[0] == '\0');
+    url_resolve("https://example.com/", "file:///C:/secret.txt", out, sizeof(out));
+    assert(out[0] == '\0');
+    url_resolve("https://example.com/", "vbscript:msgbox(1)", out, sizeof(out));
+    assert(out[0] == '\0');
+    url_resolve("https://example.com/", "ms-msdt:/id", out, sizeof(out));
+    assert(out[0] == '\0');
+
+    assert(url_is_local_host("localhost") == 1);
+    assert(url_is_local_host("api.localhost") == 1);
+    assert(url_is_local_host("127.0.0.1") == 1);
+    assert(url_is_local_host("169.254.169.254") == 1);
+    assert(url_is_local_host("[::1]") == 1);
+    assert(url_is_local_host("[fd00::1]") == 1);
+    assert(url_is_local_host("fdroid.org") == 0);
+    assert(url_is_local_host("example.com") == 0);
+
+    Tab *t = tab_create();
+    html_render_error(t, "https://bad.test/<a href='x'>INJECT</a>", "<b>Err</b>");
+    assert(stream_contains_text(t, "<a href='x'>INJECT</a>"));
+    int has_link_op = 0;
+    for (uint32_t i = 0; i < t->stream_len; i++) {
+        if (t->stream[i] == OP_LINK_START && i + 4 < t->stream_len && t->stream[i + 3] == 'x') {
+            has_link_op = 1;
+        }
+    }
+    assert(has_link_op == 0);
+    tab_destroy(t);
+
+    /* Encrypted AES-256-GCM + PBKDF2-SHA256 Safe Vault tests */
+    WCHAR vpath[MAX_PATH];
+    WCHAR tmpd[MAX_PATH];
+    assert(GetTempPathW(MAX_PATH, tmpd) > 0);
+    _snwprintf(vpath, MAX_PATH, L"%s4x_test_vault_%lu.v1", tmpd, (unsigned long)GetCurrentProcessId());
+    DeleteFileW(vpath);
+
+    assert(vault_exists_at(vpath) == 0);
+    assert(vault_create_at(vpath, "short") == 0); /* Enforce min 8 chars */
+    assert(vault_create_at(vpath, "CorrectHorse!2026") == 1);
+    assert(vault_exists_at(vpath) == 1);
+    assert(vault_is_unlocked() == 1);
+
+    char gen[32];
+    vault_gen_password(gen, sizeof(gen));
+    assert(strlen(gen) == 20);
+    assert(vault_set_entry(-1, "github.com", "eperke", gen) == 1);
+    assert(vault_save_at(vpath) == 1);
+    vault_lock();
+    assert(vault_is_unlocked() == 0);
+    assert(vault_count() == 0);
+
+    assert(vault_unlock_at(vpath, "WrongPassword123") == -2);
+    assert(vault_is_unlocked() == 0);
+    assert(vault_unlock_at(vpath, "CorrectHorse!2026") == 1);
+    assert(vault_count() == 1);
+    const VaultEntry *e = vault_get(0);
+    assert(e != NULL && strcmp(e->site, "github.com") == 0 && strcmp(e->pass, gen) == 0);
+    vault_lock();
+
+    /* Tamper last byte on disk and verify AES-GCM tag rejects modification */
+    HANDLE hf = CreateFileW(vpath, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    assert(hf != INVALID_HANDLE_VALUE);
+    LARGE_INTEGER fsz;
+    assert(GetFileSizeEx(hf, &fsz) && fsz.QuadPart > 10);
+    SetFilePointer(hf, -1, NULL, FILE_END);
+    uint8_t b = 0;
+    DWORD io = 0;
+    assert(ReadFile(hf, &b, 1, &io, NULL) && io == 1);
+    b ^= 0x55;
+    SetFilePointer(hf, -1, NULL, FILE_END);
+    assert(WriteFile(hf, &b, 1, &io, NULL) && io == 1);
+    CloseHandle(hf);
+    assert(vault_unlock_at(vpath, "CorrectHorse!2026") != 1);
+
+    DeleteFileW(vpath);
+    printf("[PASS] URL security, XSS escaping & AES-256-GCM Vault tests\n");
 }
 
 #ifndef TEST_OFFLINE_ONLY
@@ -257,6 +365,7 @@ int main(void) {
     test_adblock();
     test_tab_ram_cap();
     test_html_parser_and_urls();
+    test_security_and_vault();
 #ifndef TEST_OFFLINE_ONLY
     test_live_network();
 #endif

@@ -54,7 +54,7 @@ New-Item -ItemType Directory -Force -Path $objDir | Out-Null
 & $windres "$root\src\resource.rc" -O coff -o "$objDir\resource.o"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$cflags = @("-Os", "-Wall", "-Wextra", "-Werror", "-D__USE_MINGW_ANSI_STDIO=0", "-ffunction-sections")
+$cflags = @("-Os", "-fstack-protector-strong", "-Wall", "-Wextra", "-Werror", "-D__USE_MINGW_ANSI_STDIO=0", "-ffunction-sections")
 & $gcc @cflags -c "$root\src\main.c"    -o "$objDir\main.o"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $gcc @cflags -c "$root\src\tab.c"     -o "$objDir\tab.o"
@@ -65,13 +65,15 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $gcc @cflags -c "$root\src\net.c"     -o "$objDir\net.o"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& $gcc -Os -Wall -Wextra -Wno-attributes -D__USE_MINGW_ANSI_STDIO=0 -ffunction-sections -fdata-sections -isystem "$wv2Dir" -c "$root\src\wv2.c" -o "$objDir\wv2.o"
+& $gcc @cflags -c "$root\src\vault.c"   -o "$objDir\vault.o"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $gcc -Os -fstack-protector-strong -Wall -Wextra -Wno-attributes -D__USE_MINGW_ANSI_STDIO=0 -ffunction-sections -isystem "$wv2Dir" -c "$root\src\wv2.c" -o "$objDir\wv2.o"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $out = "$root\$OutName"
-& $gcc -s -mwindows "-Wl,--gc-sections" `
-    "$objDir\main.o" "$objDir\tab.o" "$objDir\adblock.o" "$objDir\html.o" "$objDir\net.o" "$objDir\wv2.o" "$objDir\resource.o" `
-    -o $out -lwinhttp -luser32 -lgdi32 -lkernel32 -lole32 -ladvapi32 -luuid
+& $gcc -s -mwindows "-Wl,--gc-sections,--dynamicbase,--high-entropy-va,--nxcompat" `
+    "$objDir\main.o" "$objDir\tab.o" "$objDir\adblock.o" "$objDir\html.o" "$objDir\net.o" "$objDir\vault.o" "$objDir\wv2.o" "$objDir\resource.o" `
+    -o $out -lwinhttp -lbcrypt -luser32 -lgdi32 -lkernel32 -lole32 -ladvapi32 -luuid
 
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Remove-Item $objDir -Recurse -Force -ErrorAction SilentlyContinue

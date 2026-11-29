@@ -56,34 +56,89 @@ static int is_always_skip_tag(const char *tag) {
     return 0;
 }
 
+static int has_control_chars(const char *s) {
+    for (; *s; s++) {
+        uint8_t c = (uint8_t)*s;
+        if (c < 0x20 || c == 0x7F) return 1;
+    }
+    return 0;
+}
+
+int url_is_safe_scheme(const char *url) {
+    if (!url) return 0;
+    while (*url == ' ' || *url == '\t' || *url == '\r' || *url == '\n') url++;
+    if (!*url || has_control_chars(url)) return 0;
+    if (_strnicmp(url, "http://", 7) == 0 || _strnicmp(url, "https://", 8) == 0) return 1;
+    if (_stricmp(url, HOME_URL) == 0) return 1;
+    return 0;
+}
+
+int url_is_local_host(const char *host) {
+    if (!host || !host[0]) return 0;
+    char clean[256];
+    const char *p = host;
+    int bracketed = (*p == '[');
+    if (bracketed) p++;
+    size_t i = 0;
+    while (p[i] && (bracketed ? (p[i] != ']') : (p[i] != ':')) && p[i] != '/' && i < sizeof(clean) - 1) {
+        char c = p[i];
+        clean[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+        i++;
+    }
+    clean[i] = '\0';
+    while (i > 0 && clean[i - 1] == '.') clean[--i] = '\0';
+    if (!clean[0]) return 0;
+    if (strcmp(clean, "localhost") == 0 || strcmp(clean, "0.0.0.0") == 0 ||
+        strcmp(clean, "::1") == 0 || strcmp(clean, "0:0:0:0:0:0:0:1") == 0 ||
+        strncmp(clean, "127.", 4) == 0 || strncmp(clean, "169.254.", 8) == 0 ||
+        (strchr(clean, ':') && (strncmp(clean, "fe80:", 5) == 0 ||
+         strncmp(clean, "fc", 2) == 0 || strncmp(clean, "fd", 2) == 0))) {
+        return 1;
+    }
+    if (i > 10 && strcmp(clean + i - 10, ".localhost") == 0) return 1;
+    if (i > 6 && strcmp(clean + i - 6, ".local") == 0) return 1;
+    return 0;
+}
+
+static int has_explicit_scheme(const char *s) {
+    if (!s || !((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z'))) return 0;
+    for (const char *p = s + 1; *p && *p != '/' && *p != '?' && *p != '#'; p++) {
+        if (*p == ':') return 1;
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+              (*p >= '0' && *p <= '9') || *p == '+' || *p == '-' || *p == '.')) {
+            return 0;
+        }
+    }
+    return 0;
+}
+
 void url_resolve(const char *base, const char *rel, char *out, size_t out_sz) {
     if (!out || out_sz == 0) return;
     out[0] = '\0';
     if (!rel) return;
 
     while (*rel == ' ' || *rel == '\t' || *rel == '\r' || *rel == '\n') rel++;
+    if (has_control_chars(rel)) return;
+
     if (!*rel) {
-        lstrcpynA(out, base ? base : "", (int)out_sz);
+        if (base && url_is_safe_scheme(base)) lstrcpynA(out, base, (int)out_sz);
         return;
     }
 
-    if (_strnicmp(rel, "http://", 7) == 0 ||
-        _strnicmp(rel, "https://", 8) == 0 ||
-        _strnicmp(rel, "about:", 6) == 0) {
-        lstrcpynA(out, rel, (int)out_sz);
+    if (_stricmp(rel, HOME_URL) == 0 || _stricmp(rel, "about:home") == 0) {
+        lstrcpynA(out, HOME_URL, (int)out_sz);
         return;
     }
 
-    if (_strnicmp(rel, "javascript:", 11) == 0 ||
-        _strnicmp(rel, "mailto:", 7) == 0 ||
-        _strnicmp(rel, "data:", 5) == 0 ||
-        _strnicmp(rel, "tel:", 4) == 0) {
-        out[0] = '\0';
+    if (has_explicit_scheme(rel)) {
+        if (_strnicmp(rel, "http://", 7) == 0 || _strnicmp(rel, "https://", 8) == 0) {
+            lstrcpynA(out, rel, (int)out_sz);
+        }
         return;
     }
 
-    if (!base || !base[0]) {
-        lstrcpynA(out, rel, (int)out_sz);
+    if (!base || !base[0]) return;
+    if (_strnicmp(base, "http://", 7) != 0 && _strnicmp(base, "https://", 8) != 0) {
         return;
     }
 
@@ -310,6 +365,8 @@ static void flush_entity(HtmlParser *hp) {
 }
 
 static void reset_tag_attrs(HtmlParser *hp) {
+    hp->attr_name_len = 0;
+    hp->attr_val_len = 0;
     hp->cur_href[0] = '\0';
     hp->cur_id[0] = '\0';
     hp->cur_class[0] = '\0';
@@ -538,9 +595,11 @@ static void handle_open_tag(HtmlParser *hp, const char *tag, int self_closing) {
         }
     } else if (strcmp(tag, "input") == 0) {
         if (!hp->cur_type[0] || strcmp(hp->cur_type, "text") == 0 || strcmp(hp->cur_type, "search") == 0) {
+            const char *act = hp->in_form ? hp->form_action : hp->base_url;
+            if (!url_is_safe_scheme(act)) return;
             TabInput inp;
             memset(&inp, 0, sizeof(inp));
-            lstrcpynA(inp.action, hp->form_action[0] ? hp->form_action : hp->base_url, sizeof(inp.action));
+            lstrcpynA(inp.action, act, sizeof(inp.action));
             lstrcpynA(inp.param_name, hp->cur_name[0] ? hp->cur_name : "q", sizeof(inp.param_name));
             lstrcpynA(inp.value, hp->cur_val, sizeof(inp.value));
             lstrcpynA(inp.label, hp->cur_placeholder[0] ? hp->cur_placeholder : "Search / Input", sizeof(inp.label));
@@ -656,8 +715,10 @@ void html_parse_feed(HtmlParser *hp, const char *chunk, uint32_t len) {
     for (uint32_t i = 0; i < len; i++) {
         if (hp->tab->truncated) break;
         char c = chunk[i];
-
-        switch (hp->state) {
+        int reprocess;
+        do {
+            reprocess = 0;
+            switch (hp->state) {
         case ST_TEXT:
             if (c == '<') {
                 flush_entity_literal(hp);
@@ -744,7 +805,7 @@ void html_parse_feed(HtmlParser *hp, const char *chunk, uint32_t len) {
             } else {
                 emit_text_bytes(hp, "<", 1);
                 hp->state = ST_TEXT;
-                i--;
+                reprocess = 1;
             }
             break;
 
@@ -861,6 +922,7 @@ void html_parse_feed(HtmlParser *hp, const char *chunk, uint32_t len) {
             }
             break;
         }
+        } while (reprocess && !hp->tab->truncated);
     }
 }
 
@@ -944,11 +1006,31 @@ void html_render_home(Tab *t, uint64_t exe_size_bytes) {
     html_parse_end(&hp);
 }
 
+static void html_escape(const char *src, char *dst, size_t dst_sz) {
+    if (!dst || dst_sz == 0) return;
+    size_t j = 0;
+    if (!src) { dst[0] = '\0'; return; }
+    for (size_t i = 0; src[i] && j + 7 < dst_sz; i++) {
+        char c = src[i];
+        if (c == '&') { memcpy(dst + j, "&amp;", 5); j += 5; }
+        else if (c == '<') { memcpy(dst + j, "&lt;", 4); j += 4; }
+        else if (c == '>') { memcpy(dst + j, "&gt;", 4); j += 4; }
+        else if (c == '"') { memcpy(dst + j, "&quot;", 6); j += 6; }
+        else if (c == '\'') { memcpy(dst + j, "&#39;", 5); j += 5; }
+        else if ((uint8_t)c >= 0x20 && (uint8_t)c != 0x7F) dst[j++] = c;
+    }
+    dst[j] = '\0';
+}
+
 void html_render_blocked(Tab *t, const char *url, const char *reason) {
     tab_reset_document(t);
     lstrcpynA(t->url, url, sizeof(t->url));
     lstrcpynA(t->title, "Blocked by 4x AdBlock", sizeof(t->title));
     t->blocked_count++;
+
+    char esc_url[768], esc_reason[384];
+    html_escape(url, esc_url, sizeof(esc_url));
+    html_escape(reason ? reason : "Ad/Tracker Domain Match", esc_reason, sizeof(esc_reason));
 
     char buf[1536];
     snprintf(buf, sizeof(buf),
@@ -958,7 +1040,7 @@ void html_render_blocked(Tab *t, const char *url, const char *reason) {
         "<blockquote>URL: <code>%s</code><br>Rule: %s</blockquote>"
         "<p><a href=\"about:4x\">Return to 4x Home</a></p>"
         "</body></html>",
-        url, reason ? reason : "Ad/Tracker Domain Match"
+        esc_url, esc_reason
     );
     buf[sizeof(buf) - 1] = '\0';
 
@@ -974,6 +1056,10 @@ void html_render_error(Tab *t, const char *url, const char *msg) {
     lstrcpynA(t->url, url, sizeof(t->url));
     lstrcpynA(t->title, "Connection Error", sizeof(t->title));
 
+    char esc_url[768], esc_msg[384];
+    html_escape(url, esc_url, sizeof(esc_url));
+    html_escape(msg ? msg : "Network error", esc_msg, sizeof(esc_msg));
+
     char buf[1536];
     snprintf(buf, sizeof(buf),
         "<!DOCTYPE html><html><head><title>Error</title></head><body>"
@@ -982,7 +1068,7 @@ void html_render_error(Tab *t, const char *url, const char *msg) {
         "<blockquote>%s</blockquote>"
         "<p><a href=\"about:4x\">Return to 4x Home</a></p>"
         "</body></html>",
-        url, msg ? msg : "Network error"
+        esc_url, esc_msg
     );
     buf[sizeof(buf) - 1] = '\0';
 

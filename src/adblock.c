@@ -22,10 +22,12 @@ static uint64_t mix64(uint64_t x) {
 static int xor8_contains(const char *domain, size_t len) {
     uint64_t k = mix64(fnv1a_64_lower(domain, len));
     uint64_t h = mix64(k + ADBLOCK_SEED);
-    uint32_t bl = ADBLOCK_BLOCK_LEN;
-    uint32_t h0 = (uint32_t)(h % bl);
-    uint32_t h1 = bl + (uint32_t)(mix64(h ^ 0x9E3779B97F4A7C15ULL) % bl);
-    uint32_t h2 = 2U * bl + (uint32_t)(mix64(h ^ 0xBF58476D1CE4E5B9ULL) % bl);
+    uint32_t sl = ADBLOCK_SEG_LEN;
+    uint32_t mask = sl - 1U;
+    uint32_t seg = (uint32_t)(((h >> 32) * (uint64_t)ADBLOCK_SEG_LIMIT) >> 32);
+    uint32_t h0 = seg * sl + (uint32_t)(h & mask);
+    uint32_t h1 = (seg + 1U) * sl + (uint32_t)(mix64(h ^ 0x9E3779B97F4A7C15ULL) & mask);
+    uint32_t h2 = (seg + 2U) * sl + (uint32_t)(mix64(h ^ 0xBF58476D1CE4E5B9ULL) & mask);
     uint8_t fp = (uint8_t)(mix64(h ^ 0x94D049BB133111EBULL) & 0xFFU);
     uint8_t v = (uint8_t)(g_adblock_xor8[h0] ^ g_adblock_xor8[h1] ^ g_adblock_xor8[h2]);
     return v == fp;
@@ -60,11 +62,10 @@ static const char *ci_strstr(const char *hay, const char *needle) {
 
 static int has_safe_suffix(const char *host) {
     static const char *const safe_roots[] = {
-        "youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "ggpht.com",
-        "gstatic.com", "googleapis.com", "googleusercontent.com", "google.com",
-        "wikipedia.org", "wikimedia.org", "github.com", "githubusercontent.com",
-        "duckduckgo.com", "reddit.com", "redditstatic.com", "redd.it",
-        "twitch.tv", "ttvnw.net", "spotify.com", "scdn.co", "cloudflare.com"
+        "googlevideo.com", "ytimg.com", "ggpht.com",
+        "gstatic.com", "googleapis.com", "googleusercontent.com",
+        "wikipedia.org", "wikimedia.org", "githubusercontent.com",
+        "redditstatic.com", "redd.it", "ttvnw.net", "scdn.co", "cloudflare.com"
     };
     size_t hlen = strlen(host);
     for (size_t i = 0; i < sizeof(safe_roots) / sizeof(safe_roots[0]); i++) {
@@ -80,6 +81,11 @@ static int has_safe_suffix(const char *host) {
 static int is_explicit_safe_host(const char *host) {
     static const char *const safe[] = {
         "localhost", "127.0.0.1", "example.com", "example.org", "example.net",
+        "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be",
+        "google.com", "www.google.com", "accounts.google.com", "mail.google.com",
+        "github.com", "gist.github.com", "duckduckgo.com", "lite.duckduckgo.com", "html.duckduckgo.com",
+        "reddit.com", "www.reddit.com", "old.reddit.com", "twitch.tv", "www.twitch.tv",
+        "spotify.com", "open.spotify.com",
         "news.ycombinator.com", "bbc.com", "www.bbc.com", "text.npr.org", "npr.org",
         "lite.cnn.com", "cnn.com", "frogfind.com", "wiby.me", "68k.news",
         "telex.hu", "444.hu", "hvg.hu", "index.hu", "24.hu", "hwsw.hu", "prohardver.hu",
@@ -163,10 +169,12 @@ int adblock_is_blocked_url(const char *url) {
         static const char *const bad_paths[] = {
             "/pagead/", "/doubleclick", "/adserver", "/adservice",
             "/googleads", "/adsense", "/gtag/js", "/analytics.js",
-            "/fbevents.js", "/prebid", "/ads.js", "/advert",
+            "/fbevents.js", "/clarity.js", "/prebid", "/ads.js", "/advert",
             "/ad-delivery", "/adunit", "/sponsored-content",
-            "/telemetry/", "/tracking-pixel", "/pixel.gif", "/beacon",
-            "/api/stats/ads", "/api/stats/qoe?ad", "/ptracking",
+            "/telemetry", "/tracking-pixel", "/pixel.gif", "/beacon?", "/beacon.js",
+            "/collect?", "/g/collect", "/j/collect", "/v1/track", "/v1/identify",
+            "/fp.js", "/fingerprint", "/log_event", "/youtubei/v1/log_event",
+            "/api/stats/ads", "/api/stats/atr", "/api/stats/qoe?ad", "/ptracking",
             "/youtubei/v1/player/ad_break", "/get_midroll_",
             "&oad=", "&ad_type=", "&adformat="
         };
@@ -177,13 +185,16 @@ int adblock_is_blocked_url(const char *url) {
     return 0;
 }
 
-static int is_tracking_param(const char *name, size_t len) {
+static int is_tracking_param(const char *name, size_t len, int is_media_host) {
     static const char *const exact_params[] = {
         "fbclid", "gclid", "dclid", "gbraid", "wbraid",
-        "msclkid", "yclid", "twclid", "ttclid", "igshid",
+        "msclkid", "yclid", "twclid", "ttclid", "igshid", "igsh",
         "mc_cid", "mc_eid", "_hsenc", "_hsmi", "oly_anon_id",
-        "oly_enc_id", "vero_id", "wickedid", "ref_src", "ref_url",
-        "mkt_tok", "s_kwcid", "zanpid"
+        "oly_enc_id", "vero_id", "vero_conv", "wickedid", "ref_src", "ref_url",
+        "mkt_tok", "s_kwcid", "zanpid", "_ga", "_gl", "spm", "scm",
+        "trk", "trkcampaign", "sc_cid", "hmb_campaign", "hmb_medium",
+        "hmb_source", "fb_action_ids", "fb_action_types", "fb_ref",
+        "fb_source", "rb_clickid", "_bta_tid", "_bta_c", "epik"
     };
     if (len >= 4 && (name[0] == 'u' || name[0] == 'U') &&
         (name[1] == 't' || name[1] == 'T') &&
@@ -197,6 +208,7 @@ static int is_tracking_param(const char *name, size_t len) {
         tmp[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
     }
     tmp[len] = '\0';
+    if (is_media_host && (strcmp(tmp, "si") == 0 || strcmp(tmp, "pp") == 0)) return 1;
     for (size_t i = 0; i < sizeof(exact_params) / sizeof(exact_params[0]); i++) {
         if (strcmp(tmp, exact_params[i]) == 0) return 1;
     }
@@ -207,6 +219,10 @@ int adblock_clean_url(char *url) {
     if (!url) return 0;
     char *q = strchr(url, '?');
     if (!q) return 0;
+
+    int is_media_host = (ci_strstr(url, "youtube.com/") != NULL ||
+                         ci_strstr(url, "youtu.be/") != NULL ||
+                         ci_strstr(url, "open.spotify.com/") != NULL);
 
     char *hash = strchr(q, '#');
     char frag[256] = {0};
@@ -226,7 +242,7 @@ int adblock_clean_url(char *url) {
         const char *eq = memchr(p, '=', plen);
         size_t nlen = eq ? (size_t)(eq - p) : plen;
 
-        if (nlen > 0 && is_tracking_param(p, nlen)) {
+        if (nlen > 0 && is_tracking_param(p, nlen, is_media_host)) {
             stripped++;
         } else if (plen > 0) {
             if (out_len + plen + 2 < sizeof(out_q)) {
@@ -276,7 +292,8 @@ static int token_matches_ad(const char *tok, size_t len) {
         "sponsored", "sponsor", "adsbox", "adbox", "adunit",
         "adslot", "adbanner", "adwrap", "adcontainer", "adsbygoogle",
         "taboola", "outbrain", "mgid", "revcontent", "onetrust",
-        "cookiebot", "didomi", "dfp-ad", "gpt-ad"
+        "cookiebot", "didomi", "trustarc", "dfp-ad", "gpt-ad",
+        "cc-window", "cc-banner", "qc-cmp2-container", "fc-consent-root"
     };
     for (size_t i = 0; i < sizeof(exact) / sizeof(exact[0]); i++) {
         if (strcmp(buf, exact[i]) == 0) return 1;
@@ -288,7 +305,7 @@ static int token_matches_ad(const char *tok, size_t len) {
         "outbrain-", "outbrain_", "gpt-ad", "dfp-", "google-ad",
         "google_ad", "onetrust-", "didomi-", "cookie-banner",
         "cookie-consent", "cookie-notice", "consent-banner", "gdpr-",
-        "promo-banner", "popup-ad"
+        "promo-banner", "popup-ad", "sp_message", "qc-cmp2", "telemetry-"
     };
     for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
         size_t plen = strlen(prefixes[i]);

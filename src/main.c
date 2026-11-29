@@ -42,6 +42,8 @@ typedef enum {
     HIT_HOME,
     HIT_MODE,
     HIT_ADBLOCK,
+    HIT_VAULT,
+    HIT_SHRED,
     HIT_THEME,
     HIT_LINK,
     HIT_INPUT
@@ -86,7 +88,7 @@ static HCURSOR  g_cur_arrow = NULL;
 static HCURSOR  g_cur_hand = NULL;
 
 static RECT     g_rc_logo, g_rc_back, g_rc_fwd, g_rc_reload, g_rc_home;
-static RECT     g_rc_mode, g_rc_adblock, g_rc_theme;
+static RECT     g_rc_mode, g_rc_adblock, g_rc_vault, g_rc_shred, g_rc_theme;
 static RECT     g_rc_tab[TAB_MAX_TABS], g_rc_tab_close[TAB_MAX_TABS], g_rc_tab_new;
 static RECT     g_rc_view, g_rc_status;
 
@@ -645,27 +647,46 @@ static void navigate_tab(Tab *t, const char *raw_input, int push_history, int is
         target[--len] = '\0';
     }
     if (!target[0]) return;
+    for (size_t k = 0; k < len; k++) {
+        uint8_t c = (uint8_t)target[k];
+        if (c < 0x20 || c == 0x7F) return;
+    }
 
     char final_url[512];
     if (_stricmp(target, HOME_URL) == 0 || _stricmp(target, "about:home") == 0) {
         lstrcpynA(final_url, HOME_URL, sizeof(final_url));
     } else if (_strnicmp(target, "http://", 7) == 0 || _strnicmp(target, "https://", 8) == 0) {
         lstrcpynA(final_url, target, sizeof(final_url));
-    } else if (strchr(target, ' ') || (!strchr(target, '.') && _strnicmp(target, "localhost", 9) != 0)) {
-        char enc[384];
-        url_encode(target, enc, sizeof(enc));
-        if (t->mode == TAB_MODE_WEB) {
-            snprintf(final_url, sizeof(final_url), "https://duckduckgo.com/?q=%.450s", enc);
-        } else {
-            snprintf(final_url, sizeof(final_url), "https://lite.duckduckgo.com/lite/?q=%.450s", enc);
-        }
-        final_url[sizeof(final_url) - 1] = '\0';
-    } else if (_strnicmp(target, "localhost", 9) == 0 || (target[0] >= '0' && target[0] <= '9')) {
-        snprintf(final_url, sizeof(final_url), "http://%.500s", target);
-        final_url[sizeof(final_url) - 1] = '\0';
     } else {
-        snprintf(final_url, sizeof(final_url), "https://%.500s", target);
-        final_url[sizeof(final_url) - 1] = '\0';
+        /* Reject non-HTTP(S) URI schemes (javascript:, file:, data:, ms-*, etc.) */
+        const char *colon = strchr(target, ':');
+        const char *slash = strchr(target, '/');
+        const char *space = strchr(target, ' ');
+        if (colon && (!slash || colon < slash) && (!space || colon < space) && colon > target) {
+            size_t slen = (size_t)(colon - target);
+            int has_dot = (memchr(target, '.', slen) != NULL);
+            int is_lh = (slen == 9 && _strnicmp(target, "localhost", 9) == 0);
+            int port_digits = (colon[1] >= '0' && colon[1] <= '9');
+            if (!((has_dot || is_lh) && port_digits)) {
+                return;
+            }
+        }
+        if (strchr(target, ' ') || (!strchr(target, '.') && _strnicmp(target, "localhost", 9) != 0)) {
+            char enc[384];
+            url_encode(target, enc, sizeof(enc));
+            if (t->mode == TAB_MODE_WEB) {
+                snprintf(final_url, sizeof(final_url), "https://duckduckgo.com/?q=%.450s", enc);
+            } else {
+                snprintf(final_url, sizeof(final_url), "https://lite.duckduckgo.com/lite/?q=%.450s", enc);
+            }
+            final_url[sizeof(final_url) - 1] = '\0';
+        } else if (_strnicmp(target, "localhost", 9) == 0 || (target[0] >= '0' && target[0] <= '9')) {
+            snprintf(final_url, sizeof(final_url), "http://%.500s", target);
+            final_url[sizeof(final_url) - 1] = '\0';
+        } else {
+            snprintf(final_url, sizeof(final_url), "https://%.500s", target);
+            final_url[sizeof(final_url) - 1] = '\0';
+        }
     }
 
     if (t->mode == TAB_MODE_WEB && !wv2_is_unavailable()) {
@@ -850,6 +871,40 @@ static void go_forward(Tab *t) {
     }
 }
 
+#define IDT_CLIP_CLEAR  1001
+#define IDT_VAULT_LOCK  1002
+
+static int      g_clip_secret_armed = 0;
+static int      g_vault_fails = 0;
+static ULONGLONG g_vault_wait_until = 0;
+
+static void clear_clipboard_now(void) {
+    if (OpenClipboard(g_hwnd)) {
+        EmptyClipboard();
+        CloseClipboard();
+    }
+    g_clip_secret_armed = 0;
+    KillTimer(g_hwnd, IDT_CLIP_CLEAR);
+}
+
+static void copy_secret_to_clipboard(const char *txt) {
+    if (!txt || !txt[0] || !OpenClipboard(g_hwnd)) return;
+    EmptyClipboard();
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, txt, -1, NULL, 0);
+    if (wlen > 0) {
+        HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)wlen * sizeof(WCHAR));
+        if (hg) {
+            WCHAR *p = (WCHAR *)GlobalLock(hg);
+            MultiByteToWideChar(CP_UTF8, 0, txt, -1, p, wlen);
+            GlobalUnlock(hg);
+            SetClipboardData(CF_UNICODETEXT, hg);
+        }
+    }
+    CloseClipboard();
+    g_clip_secret_armed = 1;
+    SetTimer(g_hwnd, IDT_CLIP_CLEAR, 20000, NULL);
+}
+
 static void copy_text_to_clipboard(const char *txt) {
     if (!txt || !txt[0] || !OpenClipboard(g_hwnd)) return;
     EmptyClipboard();
@@ -864,6 +919,8 @@ static void copy_text_to_clipboard(const char *txt) {
         }
     }
     CloseClipboard();
+    g_clip_secret_armed = 0;
+    KillTimer(g_hwnd, IDT_CLIP_CLEAR);
 }
 
 static void fill_rect_color(HDC hdc, RECT rc, COLORREF c) {
@@ -1056,13 +1113,21 @@ static void paint_all(HWND hwnd) {
     int right_edge = w - S(8);
     int theme_w = S(30);
     g_rc_theme = (RECT){ right_edge - theme_w, ny, right_edge, ny + nh };
-    right_edge -= (theme_w + S(6));
+    right_edge -= (theme_w + S(5));
 
-    int adb_w = S(92);
+    int shred_w = S(46);
+    g_rc_shred = (RECT){ right_edge - shred_w, ny, right_edge, ny + nh };
+    right_edge -= (shred_w + S(5));
+
+    int vault_w = S(56);
+    g_rc_vault = (RECT){ right_edge - vault_w, ny, right_edge, ny + nh };
+    right_edge -= (vault_w + S(5));
+
+    int adb_w = S(84);
     g_rc_adblock = (RECT){ right_edge - adb_w, ny, right_edge, ny + nh };
-    right_edge -= (adb_w + S(6));
+    right_edge -= (adb_w + S(5));
 
-    int mode_w = S(82);
+    int mode_w = S(78);
     g_rc_mode = (RECT){ right_edge - mode_w, ny, right_edge, ny + nh };
     right_edge -= (mode_w + S(8));
 
@@ -1110,8 +1175,33 @@ static void paint_all(HWND hwnd) {
     );
     draw_label_center(
         g_memdc, g_rc_adblock,
-        g_adblock_enabled ? L"AdBlock ON" : L"AdBlock OFF",
+        g_adblock_enabled ? L"Shield ON" : L"Shield OFF",
         FNT_UI_BOLD, RGB(255, 255, 255)
+    );
+
+    int v_unlk = vault_is_unlocked();
+    draw_round_box(
+        g_memdc, g_rc_vault,
+        v_unlk ? pal.mode_lite : pal.tab_active,
+        v_unlk ? pal.mode_lite : pal.border,
+        S(8)
+    );
+    draw_label_center(
+        g_memdc, g_rc_vault,
+        v_unlk ? L"Vault *" : L"Vault",
+        FNT_UI_BOLD, v_unlk ? RGB(255, 255, 255) : pal.text
+    );
+
+    draw_round_box(
+        g_memdc, g_rc_shred,
+        (g_hover.kind == HIT_SHRED) ? RGB(180, 48, 48) : pal.tab_active,
+        (g_hover.kind == HIT_SHRED) ? RGB(220, 68, 68) : pal.border,
+        S(8)
+    );
+    draw_label_center(
+        g_memdc, g_rc_shred,
+        L"Wipe",
+        FNT_UI_BOLD, (g_hover.kind == HIT_SHRED) ? RGB(255, 255, 255) : pal.text
     );
 
     if (g_hover.kind == HIT_THEME) {
@@ -1367,7 +1457,7 @@ static void position_url_bar(HWND hwnd) {
     int ny = tab_h + S(5);
     int nh = nav_h - S(10);
     int bx = S(8) + 4 * (S(28) + S(4)) + S(4);
-    int right_edge = w - S(8) - S(30) - S(6) - S(92) - S(6) - S(82) - S(8);
+    int right_edge = w - S(8) - S(30) - S(5) - S(46) - S(5) - S(56) - S(5) - S(84) - S(5) - S(78) - S(8);
     if (right_edge < bx + S(80)) right_edge = bx + S(80);
 
     int pad_v = (nh - g_font_h[FNT_UI]) / 2;
@@ -1395,6 +1485,8 @@ static HitResult hit_test(int x, int y) {
     if (PtInRect(&g_rc_home, pt))      { hr.kind = HIT_HOME; return hr; }
     if (PtInRect(&g_rc_mode, pt))      { hr.kind = HIT_MODE; return hr; }
     if (PtInRect(&g_rc_adblock, pt))   { hr.kind = HIT_ADBLOCK; return hr; }
+    if (PtInRect(&g_rc_vault, pt))     { hr.kind = HIT_VAULT; return hr; }
+    if (PtInRect(&g_rc_shred, pt))     { hr.kind = HIT_SHRED; return hr; }
     if (PtInRect(&g_rc_theme, pt))     { hr.kind = HIT_THEME; return hr; }
 
     Tab *t = active_tab();
@@ -1472,6 +1564,376 @@ static void refresh_edit_colors(HWND hwnd) {
     g_url_bg_brush = CreateSolidBrush(pal.input_bg);
     if (g_url_edit) InvalidateRect(g_url_edit, NULL, TRUE);
     if (hwnd) InvalidateRect(hwnd, NULL, FALSE);
+}
+
+/* ---------------- Safe Encrypted Password Vault Modal & Session Shred ---------------- */
+#define IDV_STATUS    201
+#define IDV_PW1       202
+#define IDV_PW2       203
+#define IDV_LIST      204
+#define IDV_SITE      205
+#define IDV_USER      206
+#define IDV_PASS      207
+#define IDV_SHOW      208
+#define IDV_BTN_SAVE  209
+#define IDV_BTN_GEN   210
+#define IDV_BTN_CPY_U 211
+#define IDV_BTN_CPY_P 212
+#define IDV_BTN_DEL   213
+#define IDV_BTN_LOCK  214
+
+static HWND g_vhwnd = NULL;
+static int  g_vmode = 0; /* 0=create, 1=unlock, 2=manage */
+static int  g_vreg  = 0;
+
+static void v_set_font(HWND h) {
+    if (h) SendMessageW(h, WM_SETFONT, (WPARAM)g_fonts[FNT_UI], TRUE);
+}
+
+static HWND v_ctrl(HWND p, const WCHAR *cls, const char *txt, DWORD sty, DWORD ex, int x, int y, int w, int h, int id) {
+    WCHAR wtxt[160];
+    MultiByteToWideChar(CP_UTF8, 0, txt ? txt : "", -1, wtxt, 160);
+    HWND c = CreateWindowExW(ex, cls, wtxt, WS_CHILD | WS_VISIBLE | sty, S(x), S(y), S(w), S(h), p, (HMENU)(INT_PTR)id, NULL, NULL);
+    v_set_font(c);
+    return c;
+}
+
+typedef struct {
+    uint8_t cls; /* 0=STATIC, 1=EDIT, 2=BUTTON, 3=LISTBOX */
+    uint8_t id;
+    int16_t x, y, w, h;
+    DWORD   sty;
+    DWORD   ex;
+    const char *txt;
+} VCtrlSpec;
+
+static void v_apply_specs(HWND hwnd, const VCtrlSpec *specs, size_t n) {
+    static const WCHAR *const classes[] = { L"STATIC", L"EDIT", L"BUTTON", L"LISTBOX" };
+    for (size_t i = 0; i < n; i++) {
+        v_ctrl(hwnd, classes[specs[i].cls], specs[i].txt, specs[i].sty, specs[i].ex,
+               specs[i].x, specs[i].y, specs[i].w, specs[i].h, specs[i].id);
+    }
+}
+
+static void v_clear_children(HWND hwnd) {
+    HWND c = GetWindow(hwnd, GW_CHILD);
+    while (c) {
+        HWND nxt = GetWindow(c, GW_HWNDNEXT);
+        WCHAR cls[16] = {0};
+        GetClassNameW(c, cls, 16);
+        if (_wcsicmp(cls, L"Edit") == 0) SetWindowTextW(c, L"");
+        DestroyWindow(c);
+        c = nxt;
+    }
+}
+
+static void v_fill_list(HWND hwnd) {
+    HWND lb = GetDlgItem(hwnd, IDV_LIST);
+    if (!lb) return;
+    SendMessageW(lb, LB_RESETCONTENT, 0, 0);
+    int cnt = vault_count();
+    for (int i = 0; i < cnt; i++) {
+        const VaultEntry *e = vault_get(i);
+        if (!e) continue;
+        char line[224];
+        snprintf(line, sizeof(line), "%s  -  %s", e->site, e->user[0] ? e->user : "(no user)");
+        line[sizeof(line) - 1] = '\0';
+        WCHAR wline[224];
+        MultiByteToWideChar(CP_UTF8, 0, line, -1, wline, 224);
+        SendMessageW(lb, LB_ADDSTRING, 0, (LPARAM)wline);
+    }
+}
+
+static void v_prefill_site(HWND hwnd) {
+    Tab *t = active_tab();
+    if (!t || !t->url[0]) return;
+    const char *p = strstr(t->url, "://");
+    if (!p) return;
+    p += 3;
+    char host[96];
+    size_t i = 0;
+    while (p[i] && p[i] != '/' && p[i] != ':' && i < sizeof(host) - 1) {
+        host[i] = p[i];
+        i++;
+    }
+    host[i] = '\0';
+    if (host[0]) {
+        WCHAR wh[96];
+        MultiByteToWideChar(CP_UTF8, 0, host, -1, wh, 96);
+        SetDlgItemTextW(hwnd, IDV_SITE, wh);
+    }
+}
+
+static void v_build_ui(HWND hwnd, int first_run_prompt) {
+    v_clear_children(hwnd);
+    if (!vault_exists()) {
+        g_vmode = 0;
+        SetWindowTextW(hwnd, L"4x Safe Vault - Set Master Password");
+        SetWindowPos(hwnd, NULL, 0, 0, S(400), S(235), SWP_NOMOVE | SWP_NOZORDER);
+        const VCtrlSpec sp[] = {
+            {0, IDV_STATUS,  16,  12, 360, 34, 0, 0, "Set a master password (min 8 chars) to encrypt your vault (AES-256-GCM):"},
+            {0, 0,           16,  54, 130, 20, 0, 0, "Master Password:"},
+            {1, IDV_PW1,    150,  52, 220, 24, WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, ""},
+            {0, 0,           16,  88, 130, 20, 0, 0, "Confirm Password:"},
+            {1, IDV_PW2,    150,  86, 220, 24, WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, ""},
+            {2, IDOK,       150, 132, 110, 28, WS_TABSTOP | BS_DEFPUSHBUTTON, 0, "Create Vault"},
+            {2, IDCANCEL,   270, 132, 100, 28, WS_TABSTOP, 0, first_run_prompt ? "Later" : "Cancel"}
+        };
+        v_apply_specs(hwnd, sp, sizeof(sp) / sizeof(sp[0]));
+        SetFocus(GetDlgItem(hwnd, IDV_PW1));
+    } else if (!vault_is_unlocked()) {
+        g_vmode = 1;
+        SetWindowTextW(hwnd, L"4x Safe Vault - Unlock");
+        SetWindowPos(hwnd, NULL, 0, 0, S(390), S(185), SWP_NOMOVE | SWP_NOZORDER);
+        const VCtrlSpec sp[] = {
+            {0, IDV_STATUS,  16, 14, 350, 28, 0, 0, "Enter your master password to unlock (AES-256-GCM):"},
+            {0, 0,           16, 52, 125, 20, 0, 0, "Master Password:"},
+            {1, IDV_PW1,    145, 50, 215, 24, WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, ""},
+            {2, IDOK,       145, 92, 102, 28, WS_TABSTOP | BS_DEFPUSHBUTTON, 0, "Unlock"},
+            {2, IDCANCEL,   258, 92, 102, 28, WS_TABSTOP, 0, "Cancel"}
+        };
+        v_apply_specs(hwnd, sp, sizeof(sp) / sizeof(sp[0]));
+        SetFocus(GetDlgItem(hwnd, IDV_PW1));
+    } else {
+        g_vmode = 2;
+        SetWindowTextW(hwnd, L"4x Safe Vault (Unlocked - Auto-locks after 5m)");
+        SetWindowPos(hwnd, NULL, 0, 0, S(500), S(410), SWP_NOMOVE | SWP_NOZORDER);
+        const VCtrlSpec sp[] = {
+            {3, IDV_LIST,      16,  14, 460, 130, WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY, WS_EX_CLIENTEDGE, ""},
+            {0, 0,             16, 156,  65,  20, 0, 0, "Site:"},
+            {1, IDV_SITE,      84, 154, 392,  24, WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, ""},
+            {0, 0,             16, 190,  65,  20, 0, 0, "User:"},
+            {1, IDV_USER,      84, 188, 392,  24, WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, ""},
+            {0, 0,             16, 224,  65,  20, 0, 0, "Pass:"},
+            {1, IDV_PASS,      84, 222, 316,  24, WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, ""},
+            {2, IDV_SHOW,     408, 223,  68,  22, WS_TABSTOP | BS_AUTOCHECKBOX, 0, "Show"},
+            {2, IDV_BTN_SAVE,  16, 262, 110,  28, WS_TABSTOP | BS_DEFPUSHBUTTON, 0, "Save / Update"},
+            {2, IDV_BTN_GEN,  134, 262,  86,  28, WS_TABSTOP, 0, "Gen 20ch"},
+            {2, IDV_BTN_CPY_U,228, 262,  86,  28, WS_TABSTOP, 0, "Copy User"},
+            {2, IDV_BTN_CPY_P,322, 262, 154,  28, WS_TABSTOP, 0, "Copy Pass (20s)"},
+            {2, IDV_BTN_DEL,   16, 300, 130,  28, WS_TABSTOP, 0, "Delete Selected"},
+            {2, IDV_BTN_LOCK, 366, 300, 110,  28, WS_TABSTOP, 0, "Lock Vault"},
+            {0, IDV_STATUS,    16, 338, 460,  24, 0, 0, "AES-256-GCM + PBKDF2-SHA256 (200k). Clipboard wipes in 20s."}
+        };
+        v_apply_specs(hwnd, sp, sizeof(sp) / sizeof(sp[0]));
+        v_fill_list(hwnd);
+        v_prefill_site(hwnd);
+    }
+}
+
+static LRESULT CALLBACK vault_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        int code = HIWORD(wp);
+        if (id == IDCANCEL) {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        if (id == IDOK && (g_vmode == 0 || g_vmode == 1)) {
+            WCHAR w1[128] = {0}, w2[128] = {0};
+            char p1[128] = {0}, p2[128] = {0};
+            GetDlgItemTextW(hwnd, IDV_PW1, w1, 128);
+            WideCharToMultiByte(CP_UTF8, 0, w1, -1, p1, sizeof(p1), NULL, NULL);
+            if (g_vmode == 0) {
+                GetDlgItemTextW(hwnd, IDV_PW2, w2, 128);
+                WideCharToMultiByte(CP_UTF8, 0, w2, -1, p2, sizeof(p2), NULL, NULL);
+                if (strlen(p1) < VAULT_MIN_PW_LEN) {
+                    SetDlgItemTextW(hwnd, IDV_STATUS, L"Password must be at least 8 characters.");
+                } else if (strcmp(p1, p2) != 0) {
+                    SetDlgItemTextW(hwnd, IDV_STATUS, L"Passwords do not match. Try again.");
+                } else if (vault_create(p1)) {
+                    SetTimer(g_hwnd, IDT_VAULT_LOCK, 300000, NULL);
+                    v_build_ui(hwnd, 0);
+                } else {
+                    SetDlgItemTextW(hwnd, IDV_STATUS, L"Failed to initialize encrypted vault.");
+                }
+            } else {
+                ULONGLONG now = GetTickCount64();
+                if (now < g_vault_wait_until) {
+                    WCHAR msgw[96];
+                    _snwprintf(msgw, 96, L"Too many wrong attempts. Wait %llu s...",
+                        (unsigned long long)((g_vault_wait_until - now + 999ULL) / 1000ULL));
+                    msgw[95] = 0;
+                    SetDlgItemTextW(hwnd, IDV_STATUS, msgw);
+                } else {
+                    int ur = vault_unlock(p1);
+                    if (ur == 1) {
+                        g_vault_fails = 0;
+                        g_vault_wait_until = 0;
+                        SetTimer(g_hwnd, IDT_VAULT_LOCK, 300000, NULL);
+                        v_build_ui(hwnd, 0);
+                    } else {
+                        g_vault_fails++;
+                        DWORD sec = 1U << (g_vault_fails > 4 ? 4 : (g_vault_fails - 1));
+                        if (sec > 15) sec = 15;
+                        g_vault_wait_until = GetTickCount64() + (ULONGLONG)sec * 1000ULL;
+                        SetDlgItemTextW(hwnd, IDV_STATUS, L"Incorrect master password.");
+                        SetDlgItemTextW(hwnd, IDV_PW1, L"");
+                    }
+                }
+            }
+            SecureZeroMemory(w1, sizeof(w1));
+            SecureZeroMemory(w2, sizeof(w2));
+            SecureZeroMemory(p1, sizeof(p1));
+            SecureZeroMemory(p2, sizeof(p2));
+            return 0;
+        }
+        if (g_vmode == 2) {
+            SetTimer(g_hwnd, IDT_VAULT_LOCK, 300000, NULL);
+            if (id == IDV_LIST && code == LBN_SELCHANGE) {
+                int sel = (int)SendDlgItemMessageW(hwnd, IDV_LIST, LB_GETCURSEL, 0, 0);
+                const VaultEntry *e = vault_get(sel);
+                if (e) {
+                    WCHAR ws[96], wu[96], wp_buf[96];
+                    MultiByteToWideChar(CP_UTF8, 0, e->site, -1, ws, 96);
+                    MultiByteToWideChar(CP_UTF8, 0, e->user, -1, wu, 96);
+                    MultiByteToWideChar(CP_UTF8, 0, e->pass, -1, wp_buf, 96);
+                    SetDlgItemTextW(hwnd, IDV_SITE, ws);
+                    SetDlgItemTextW(hwnd, IDV_USER, wu);
+                    SetDlgItemTextW(hwnd, IDV_PASS, wp_buf);
+                    SecureZeroMemory(wp_buf, sizeof(wp_buf));
+                }
+            } else if (id == IDV_SHOW) {
+                LRESULT chk = SendDlgItemMessageW(hwnd, IDV_SHOW, BM_GETCHECK, 0, 0);
+                HWND pe = GetDlgItem(hwnd, IDV_PASS);
+                SendMessageW(pe, EM_SETPASSWORDCHAR, (chk == BST_CHECKED) ? 0 : (WPARAM)0x25CF, 0);
+                InvalidateRect(pe, NULL, TRUE);
+            } else if (id == IDV_BTN_GEN) {
+                char gp[32] = {0};
+                WCHAR wgp[32] = {0};
+                vault_gen_password(gp, sizeof(gp));
+                MultiByteToWideChar(CP_UTF8, 0, gp, -1, wgp, 32);
+                SetDlgItemTextW(hwnd, IDV_PASS, wgp);
+                SetDlgItemTextW(hwnd, IDV_STATUS, L"Generated 20-char cryptographically random password.");
+                SecureZeroMemory(gp, sizeof(gp));
+                SecureZeroMemory(wgp, sizeof(wgp));
+            } else if (id == IDV_BTN_SAVE) {
+                WCHAR ws[96] = {0}, wu[96] = {0}, wpw[96] = {0};
+                char s8[96] = {0}, u8[96] = {0}, p8[96] = {0};
+                GetDlgItemTextW(hwnd, IDV_SITE, ws, 96);
+                GetDlgItemTextW(hwnd, IDV_USER, wu, 96);
+                GetDlgItemTextW(hwnd, IDV_PASS, wpw, 96);
+                WideCharToMultiByte(CP_UTF8, 0, ws, -1, s8, sizeof(s8), NULL, NULL);
+                WideCharToMultiByte(CP_UTF8, 0, wu, -1, u8, sizeof(u8), NULL, NULL);
+                WideCharToMultiByte(CP_UTF8, 0, wpw, -1, p8, sizeof(p8), NULL, NULL);
+                if (!s8[0] || !p8[0]) {
+                    SetDlgItemTextW(hwnd, IDV_STATUS, L"Site and Password are required.");
+                } else if (vault_set_entry(-1, s8, u8, p8) && vault_save()) {
+                    v_fill_list(hwnd);
+                    SetDlgItemTextW(hwnd, IDV_STATUS, L"Saved & encrypted with AES-256-GCM.");
+                } else {
+                    SetDlgItemTextW(hwnd, IDV_STATUS, L"Could not save entry (vault full or write error).");
+                }
+                SecureZeroMemory(wpw, sizeof(wpw));
+                SecureZeroMemory(p8, sizeof(p8));
+            } else if (id == IDV_BTN_CPY_U || id == IDV_BTN_CPY_P) {
+                WCHAR wbuf[96] = {0};
+                char u8[96] = {0};
+                GetDlgItemTextW(hwnd, (id == IDV_BTN_CPY_U) ? IDV_USER : IDV_PASS, wbuf, 96);
+                WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, u8, sizeof(u8), NULL, NULL);
+                if (u8[0]) {
+                    if (id == IDV_BTN_CPY_P) {
+                        copy_secret_to_clipboard(u8);
+                        SetDlgItemTextW(hwnd, IDV_STATUS, L"Password copied (auto-clears clipboard in 20s).");
+                    } else {
+                        copy_text_to_clipboard(u8);
+                        SetDlgItemTextW(hwnd, IDV_STATUS, L"Username copied.");
+                    }
+                }
+                SecureZeroMemory(wbuf, sizeof(wbuf));
+                SecureZeroMemory(u8, sizeof(u8));
+            } else if (id == IDV_BTN_DEL) {
+                int sel = (int)SendDlgItemMessageW(hwnd, IDV_LIST, LB_GETCURSEL, 0, 0);
+                if (sel >= 0 && vault_delete_entry(sel) && vault_save()) {
+                    SetDlgItemTextW(hwnd, IDV_SITE, L"");
+                    SetDlgItemTextW(hwnd, IDV_USER, L"");
+                    SetDlgItemTextW(hwnd, IDV_PASS, L"");
+                    v_fill_list(hwnd);
+                    SetDlgItemTextW(hwnd, IDV_STATUS, L"Entry deleted & vault re-encrypted.");
+                }
+            } else if (id == IDV_BTN_LOCK) {
+                vault_lock();
+                KillTimer(g_hwnd, IDT_VAULT_LOCK);
+                DestroyWindow(hwnd);
+            }
+        }
+        return 0;
+    }
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        v_clear_children(hwnd);
+        g_vhwnd = NULL;
+        EnableWindow(g_hwnd, TRUE);
+        SetForegroundWindow(g_hwnd);
+        InvalidateRect(g_hwnd, NULL, FALSE);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void open_vault_dialog(int first_run_prompt) {
+    if (g_vhwnd) return;
+    if (!g_vreg) {
+        WNDCLASSW wc = {0};
+        wc.lpfnWndProc = vault_proc;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = L"4xVaultWnd";
+        wc.hCursor = g_cur_arrow;
+        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        RegisterClassW(&wc);
+        g_vreg = 1;
+    }
+    RECT pr;
+    GetWindowRect(g_hwnd, &pr);
+    int dw = S(420), dh = S(260);
+    int dx = pr.left + ((pr.right - pr.left) - dw) / 2;
+    int dy = pr.top + ((pr.bottom - pr.top) - dh) / 2;
+
+    g_vhwnd = CreateWindowExW(
+        WS_EX_DLGMODALFRAME, L"4xVaultWnd", L"4x Safe Vault",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU,
+        dx, dy, dw, dh, g_hwnd, NULL, GetModuleHandleW(NULL), NULL
+    );
+    if (!g_vhwnd) return;
+    v_build_ui(g_vhwnd, first_run_prompt);
+    EnableWindow(g_hwnd, FALSE);
+    ShowWindow(g_vhwnd, SW_SHOW);
+    UpdateWindow(g_vhwnd);
+
+    MSG msg;
+    while (g_vhwnd && GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (!IsDialogMessageW(g_vhwnd, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+static void shred_session(void) {
+    hide_inline_edit();
+    clear_clipboard_now();
+    vault_lock();
+    KillTimer(g_hwnd, IDT_VAULT_LOCK);
+
+    EnterCriticalSection(&g_tab_cs);
+    for (int i = 0; i < g_tab_count; i++) {
+        wv2_detach_tab(g_tabs[i]);
+        tab_destroy(g_tabs[i]);
+        g_tabs[i] = NULL;
+    }
+    g_tab_count = 0;
+    g_active_tab = 0;
+    LeaveCriticalSection(&g_tab_cs);
+
+    wv2_clear_browsing_data();
+    g_hover_url[0] = '\0';
+    open_new_tab(HOME_URL, 1);
+    Tab *act = active_tab();
+    if (act) lstrcpynA(act->status, "Session wiped (zero trace)", sizeof(act->status));
+    InvalidateRect(g_hwnd, NULL, FALSE);
 }
 
 /* Callbacks from wv2.c */
@@ -1680,6 +2142,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             InvalidateRect(hwnd, NULL, FALSE);
             break;
+        case HIT_VAULT:
+            open_vault_dialog(0);
+            break;
+        case HIT_SHRED:
+            shred_session();
+            break;
         case HIT_THEME:
             g_dark_mode = !g_dark_mode;
             refresh_edit_colors(hwnd);
@@ -1802,6 +2270,14 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (alt && wp == VK_LEFT)  { go_back(t); return 0; }
         if (alt && wp == VK_RIGHT) { go_forward(t); return 0; }
+        if (ctrl && shift && wp == 'V') {
+            open_vault_dialog(0);
+            return 0;
+        }
+        if (ctrl && shift && wp == VK_DELETE) {
+            shred_session();
+            return 0;
+        }
         if (ctrl && wp == 'C') {
             if (g_hover_url[0]) copy_text_to_clipboard(g_hover_url);
             else if (t) copy_text_to_clipboard(t->url);
@@ -1829,7 +2305,27 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
 
+    case WM_APP_FIRST_RUN_VAULT:
+        if (!vault_exists()) {
+            open_vault_dialog(1);
+        }
+        return 0;
+
+    case WM_TIMER:
+        if (wp == IDT_CLIP_CLEAR && g_clip_secret_armed) {
+            clear_clipboard_now();
+        } else if (wp == IDT_VAULT_LOCK && vault_is_unlocked()) {
+            vault_lock();
+            KillTimer(hwnd, IDT_VAULT_LOCK);
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+
     case WM_DESTROY:
+        if (g_clip_secret_armed) clear_clipboard_now();
+        vault_lock();
+        KillTimer(hwnd, IDT_CLIP_CLEAR);
+        KillTimer(hwnd, IDT_VAULT_LOCK);
         for (int i = 0; i < g_tab_count; i++) {
             wv2_detach_tab(g_tabs[i]);
         }
@@ -1861,6 +2357,10 @@ static void query_exe_size(void) {
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmdLine, int nShow) {
     (void)hPrev;
+
+    /* Process-level hardening: terminate on heap corruption and block CWD DLL hijacking */
+    HeapSetInformation(NULL, HeapEnableTerminationOnCorruption, NULL, 0);
+    SetDllDirectoryW(L"");
 
     InitializeCriticalSection(&g_tab_cs);
     query_exe_size();
@@ -1894,6 +2394,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmdLine, int nShow) {
 
     const char *start_url = (cmdLine && cmdLine[0]) ? cmdLine : HOME_URL;
     open_new_tab(start_url, 1);
+
+    if (!vault_exists()) {
+        PostMessageW(g_hwnd, WM_APP_FIRST_RUN_VAULT, 0, 0);
+    }
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {

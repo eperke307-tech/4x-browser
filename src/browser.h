@@ -16,7 +16,7 @@
 #include <stddef.h>
 
 #define APP_NAME_W          L"4x Browser"
-#define APP_VERSION_A       "2.0.1"
+#define APP_VERSION_A       "2.1.0"
 #define HOME_URL            "about:4x"
 #define IDI_APP_ICON        1
 
@@ -204,6 +204,8 @@ void     html_parse_end(HtmlParser *hp);
 void     html_render_home(Tab *t, uint64_t exe_size_bytes);
 void     html_render_blocked(Tab *t, const char *url, const char *reason);
 void     html_render_error(Tab *t, const char *url, const char *msg);
+int      url_is_safe_scheme(const char *url);
+int      url_is_local_host(const char *host);
 void     url_resolve(const char *base, const char *rel, char *out, size_t out_sz);
 
 /* net.c */
@@ -238,6 +240,34 @@ void     wv2_go_forward(Tab *t);
 void     wv2_reload(Tab *t);
 void     wv2_stop(Tab *t);
 void     wv2_focus(Tab *t);
+void     wv2_clear_browsing_data(void);
+
+/* vault.c */
+#define VAULT_MAX_ENTRIES   64
+#define VAULT_MIN_PW_LEN    8
+
+typedef struct {
+    char site[96];
+    char user[96];
+    char pass[96];
+} VaultEntry;
+
+void     vault_get_default_path(WCHAR *out, size_t out_chars);
+int      vault_exists_at(const WCHAR *path);
+int      vault_exists(void);
+int      vault_is_unlocked(void);
+int      vault_create_at(const WCHAR *path, const char *master_pw);
+int      vault_create(const char *master_pw);
+int      vault_unlock_at(const WCHAR *path, const char *master_pw);
+int      vault_unlock(const char *master_pw);
+int      vault_save_at(const WCHAR *path);
+int      vault_save(void);
+void     vault_lock(void);
+int      vault_count(void);
+const VaultEntry *vault_get(int idx);
+int      vault_set_entry(int idx, const char *site, const char *user, const char *pass);
+int      vault_delete_entry(int idx);
+void     vault_gen_password(char *out, size_t out_sz);
 
 /* Shared UI callbacks from wv2.c -> main.c */
 extern CRITICAL_SECTION g_tab_cs;
@@ -251,7 +281,8 @@ void     app_on_wv2_tab_updated(Tab *t, int nav_changed);
 void     app_on_wv2_new_tab(const char *url);
 void     app_on_wv2_fullscreen(Tab *t, int is_fs);
 
-#define WM_APP_LOAD_COMPLETE (WM_APP + 1)
-#define WM_APP_LOAD_PROGRESS (WM_APP + 2)
+#define WM_APP_LOAD_COMPLETE   (WM_APP + 1)
+#define WM_APP_LOAD_PROGRESS   (WM_APP + 2)
+#define WM_APP_FIRST_RUN_VAULT (WM_APP + 3)
 
 #endif /* BROWSER_H */

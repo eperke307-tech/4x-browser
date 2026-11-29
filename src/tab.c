@@ -72,7 +72,7 @@ int tab_stream_append(Tab *t, const void *data, uint32_t len) {
         max_allowed = TAB_STREAM_HARD_CAP;
     }
 
-    if (t->stream_len + len > max_allowed) {
+    if (len > max_allowed || t->stream_len > max_allowed - len) {
         t->truncated = 1;
         return 0;
     }
@@ -124,7 +124,7 @@ int tab_stream_begin_link(Tab *t, const char *url) {
     uint32_t overhead = (uint32_t)sizeof(Tab) + t->line_cap;
     uint32_t max_allowed = (overhead < TAB_MAX_MEM_BYTES) ? (TAB_MAX_MEM_BYTES - overhead) : 0;
     if (max_allowed > TAB_STREAM_HARD_CAP) max_allowed = TAB_STREAM_HARD_CAP;
-    if (t->stream_len + needed + 16U > max_allowed) {
+    if (needed + 16U > max_allowed || t->stream_len > max_allowed - needed - 16U) {
         t->truncated = 1;
         return 0;
     }
@@ -157,6 +157,7 @@ PageLine *tab_push_line(Tab *t) {
     if (overhead >= TAB_MAX_MEM_BYTES) return NULL;
 
     uint32_t max_line_bytes = TAB_MAX_MEM_BYTES - overhead;
+    if (t->line_count >= max_line_bytes / (uint32_t)sizeof(PageLine)) return NULL;
     uint32_t needed_bytes = (t->line_count + 1U) * (uint32_t)sizeof(PageLine);
     if (needed_bytes > max_line_bytes) return NULL;
 

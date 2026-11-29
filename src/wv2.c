@@ -2,6 +2,7 @@
 #define CINTERFACE
 #define WIN32_LEAN_AND_MEAN
 #include "browser.h"
+#include <bcrypt.h>
 #include <objbase.h>
 #include <stdio.h>
 #include <string.h>
@@ -34,6 +35,8 @@ struct Wv2Tab {
     int visible;
     int destroyed;
     int in_home;
+    int in_blocked;
+    int allow_internal_nav;
     char pending_url[512];
 
     ICoreWebView2Controller *ctrl;
@@ -49,6 +52,7 @@ struct Wv2Tab {
     Wv2SubHandler h_res_req;
     Wv2SubHandler h_web_msg;
     Wv2SubHandler h_fullscr;
+    Wv2SubHandler h_perm_req;
 
     EventRegistrationToken tok_nav_start;
     EventRegistrationToken tok_src_chg;
@@ -59,12 +63,15 @@ struct Wv2Tab {
     EventRegistrationToken tok_res_req;
     EventRegistrationToken tok_web_msg;
     EventRegistrationToken tok_fullscr;
+    EventRegistrationToken tok_perm_req;
 };
 
 static HMODULE                   g_wv2_mod = NULL;
 static ICoreWebView2Environment *g_wv2_env = NULL;
 static HWND                      g_wv2_hwnd = NULL;
 static int                       g_wv2_state = 0; /* 0=initing, 1=ready, -1=unavailable */
+static WCHAR                     g_session_dir[MAX_PATH] = {0};
+static uint32_t                  g_fp_seed = 0x4E581793U;
 
 typedef struct {
     ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandlerVtbl *lpVtbl;
@@ -147,8 +154,8 @@ static void build_home_html_w(WCHAR *out, size_t out_chars) {
         "<polygon points='161,158 173,158 146,200 134,200' fill='#38bdf8'/>"
         "</svg>"
         "<h1>4x Browser</h1>"
-        "<div class='sub'>Minimalist hybrid browser &bull; Full Web + 0.5 MB Lite Mode</div>"
-        "<div class='pill'>AdBlock Shield: %u domains + YouTube Ad-Skipper (%s)</div>"
+        "<div class='sub'>Untraceable hybrid browser &bull; InPrivate + Anti-FP + 0.5 MB Lite</div>"
+        "<div class='pill'>4x Shield: %u domains + Anti-Fingerprint (%s)</div>"
         "<form class='search' action='https://duckduckgo.com/' method='get'>"
         "<input name='q' placeholder='Search the web or enter URL above...' autofocus>"
         "<button type='submit'>Search</button></form>"
@@ -170,40 +177,77 @@ static void build_home_html_w(WCHAR *out, size_t out_chars) {
     MultiByteToWideChar(CP_UTF8, 0, u8, -1, out, (int)out_chars);
 }
 
-/* YouTube + General Web AdBlocker script injected before document scripts */
-static const WCHAR g_adblock_js[] =
-    L"(function(){"
-    L"if(window.__4xInit)return;window.__4xInit=1;"
-    L"const css='ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer,"
-    L"ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-statement-banner-renderer,"
-    L"#masthead-ad,#player-ads,.ytp-ad-overlay-container,.ytp-ad-message-container,"
-    L".adsbygoogle,[id^=\"div-gpt-ad\"],[class*=\"taboola-\"],[id*=\"taboola-\"],[class*=\"outbrain-\"]{display:none!important;}';"
-    L"function addCss(){"
-    L"  if(!window.__4xAdb)return;"
-    L"  if(!document.getElementById('__4x_adb_css')&&document.documentElement){"
-    L"    var s=document.createElement('style');s.id='__4x_adb_css';s.textContent=css;document.documentElement.appendChild(s);"
-    L"  }"
-    L"}"
-    L"window.__4xSetAdb=function(on){window.__4xAdb=!!on;var el=document.getElementById('__4x_adb_css');if(!on&&el)el.remove();if(on)addCss();};"
-    L"window.__4xAdb=true;"
-    L"var lastSkip=0;"
-    L"function tick(){"
-    L"  if(!window.__4xAdb)return;"
-    L"  addCss();"
-    L"  if(location.hostname.indexOf('youtube.com')!==-1){"
-    L"    var p=document.getElementById('movie_player');"
-    L"    if(p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting'))){"
-    L"      var v=p.querySelector('video');"
-    L"      if(v&&isFinite(v.duration)&&v.duration>0){v.muted=true;v.currentTime=v.duration;}"
-    L"      var b=document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-container button');"
-    L"      if(b)b.click();"
-    L"      var now=Date.now();if(now-lastSkip>1200){lastSkip=now;try{window.chrome.webview.postMessage('4x_ad');}catch(e){}}"
-    L"    }"
-    L"  }"
-    L"}"
-    L"setInterval(tick,250);"
-    L"document.addEventListener('DOMContentLoaded',tick);"
-    L"})();";
+/* YouTube + General Web AdBlocker + Untraceable Anti-Fingerprint Shield (UTF-8 to stay compact) */
+static const char g_adblock_js[] =
+    "if(window.__4xInit)return;"
+    "Object.defineProperty(window,'__4xInit',{value:1,writable:false,configurable:false});"
+    "var adb=true;"
+    "const css='ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer,"
+    "ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-statement-banner-renderer,"
+    "#masthead-ad,#player-ads,.ytp-ad-overlay-container,.ytp-ad-message-container,"
+    "#CybotCookiebotDialog,[id*=\"onetrust\"],[class*=\"onetrust\"],.qc-cmp2-container,.fc-consent-root,.cc-window,[id*=\"sp_message\"],"
+    ".adsbygoogle,[id^=\"div-gpt-ad\"],[class*=\"taboola-\"],[id*=\"taboola-\"],[class*=\"outbrain-\"]{display:none!important;}';"
+    "function addCss(){"
+    "if(!adb)return;"
+    "if(!document.getElementById('__4x_adb_css')&&document.documentElement){"
+    "var s=document.createElement('style');s.id='__4x_adb_css';s.textContent=css;document.documentElement.appendChild(s);"
+    "}}"
+    "Object.defineProperty(window,'__4xSetAdb',{value:function(on){adb=!!on;var el=document.getElementById('__4x_adb_css');if(!on&&el)el.remove();if(on)addCss();},writable:false,configurable:false});"
+    "try{"
+    "var dp=Object.defineProperty;"
+    "dp(navigator,'doNotTrack',{get:function(){return '1';},configurable:true});"
+    "dp(navigator,'globalPrivacyControl',{get:function(){return true;},configurable:true});"
+    "dp(navigator,'hardwareConcurrency',{get:function(){return 4;},configurable:true});"
+    "dp(navigator,'deviceMemory',{get:function(){return 8;},configurable:true});"
+    "dp(navigator,'maxTouchPoints',{get:function(){return 0;},configurable:true});"
+    "if(navigator.getBattery)navigator.getBattery=function(){return Promise.reject(new Error('disabled'));};"
+    "navigator.sendBeacon=function(){return true;};"
+    "var d1=(fps&1)?1:-1;"
+    "var oGID=CanvasRenderingContext2D.prototype.getImageData;"
+    "CanvasRenderingContext2D.prototype.getImageData=function(){var r=oGID.apply(this,arguments);if(r&&r.data&&r.data.length>4){r.data[3]^=1;}return r;};"
+    "var oTD=HTMLCanvasElement.prototype.toDataURL;"
+    "HTMLCanvasElement.prototype.toDataURL=function(){if(this.width>0&&this.width<=400&&this.height>0&&this.height<=200){try{var c=document.createElement('canvas');c.width=this.width;c.height=this.height;var g=c.getContext('2d');g.drawImage(this,0,0);var im=oGID.call(g,0,0,1,1);im.data[0]=(im.data[0]+d1)&255;g.putImageData(im,0,0);return oTD.apply(c,arguments);}catch(e){}}return oTD.apply(this,arguments);};"
+    "if(window.AudioBuffer){var oCD=AudioBuffer.prototype.getChannelData;AudioBuffer.prototype.getChannelData=function(){var a=oCD.apply(this,arguments);if(a&&a.length>0)a[0]+=((fps%7)-3)*1e-7;return a;};}"
+    "function mGL(P){if(!P||!P.prototype)return;var og=P.prototype.getParameter;P.prototype.getParameter=function(p){if(p===0x9245)return 'Generic Vendor';if(p===0x9246)return 'Generic Renderer';return og.call(this,p);};}"
+    "mGL(window.WebGLRenderingContext);mGL(window.WebGL2RenderingContext);"
+    "if(window.RTCPeerConnection){var oRTC=window.RTCPeerConnection;window.RTCPeerConnection=function(cfg,cons){var pc=new oRTC(cfg,cons);var oAEL=pc.addEventListener.bind(pc);function bad(c){if(!c||!c.candidate)return false;return /(192\\.168\\.|10\\.|172\\.(1[6-9]|2\\d|3[01])\\.|169\\.254\\.|\\.local)/i.test(c.candidate);}pc.addEventListener=function(t,fn,o){if(t==='icecandidate'&&typeof fn==='function'){return oAEL(t,function(ev){if(ev&&bad(ev.candidate))return;return fn.call(this,ev);},o);}return oAEL(t,fn,o);};var oSet=Object.getOwnPropertyDescriptor(oRTC.prototype,'onicecandidate');if(oSet&&oSet.set){dp(pc,'onicecandidate',{set:function(fn){if(typeof fn!=='function')return oSet.set.call(this,fn);return oSet.set.call(this,function(ev){if(ev&&bad(ev.candidate))return;return fn.call(this,ev);});}});}return pc;};window.RTCPeerConnection.prototype=oRTC.prototype;}"
+    "}catch(e){}"
+    "var lastSkip=0;"
+    "function tick(){"
+    "if(!adb)return;"
+    "addCss();"
+    "var pa=document.querySelectorAll('a[ping]');for(var k=0;k<pa.length;k++)pa[k].removeAttribute('ping');"
+    "if(location.hostname.indexOf('youtube.com')!==-1){"
+    "var p=document.getElementById('movie_player');"
+    "if(p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting'))){"
+    "var v=p.querySelector('video');"
+    "if(v&&isFinite(v.duration)&&v.duration>0){v.muted=true;v.currentTime=v.duration;}"
+    "var b=document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-container button');"
+    "if(b)b.click();"
+    "var now=Date.now();if(now-lastSkip>1200){lastSkip=now;try{window.chrome.webview.postMessage('4x_ad');}catch(e){}}"
+    "}}}"
+    "setInterval(tick,250);"
+    "document.addEventListener('DOMContentLoaded',tick);"
+    "})();";
+
+static void show_wv2_blocked_page(Wv2Tab *wt, const char *u8_url, const WCHAR *title_w, const WCHAR *detail_w) {
+    wt->in_home = 0;
+    wt->in_blocked = 1;
+    wt->allow_internal_nav = 1;
+    wt->tab->blocked_count++;
+    wt->tab->loading = 0;
+    lstrcpynA(wt->tab->url, u8_url, sizeof(wt->tab->url));
+    lstrcpynA(wt->tab->title, "Blocked by 4x Security", sizeof(wt->tab->title));
+    WCHAR msg[1024];
+    _snwprintf(msg, 1024,
+        L"<html><body style='background:#0d1117;color:#e6edf3;font-family:Segoe UI,sans-serif;padding:48px;text-align:center'>"
+        L"<h2>%s</h2><p style='color:#8b949e'>%s</p>"
+        L"<a href='about:blank' onclick='history.back();return false;' style='color:#58a6ff'>Go Back</a></body></html>",
+        title_w, detail_w);
+    msg[1023] = 0;
+    wt->view->lpVtbl->NavigateToString(wt->view, msg);
+    app_on_wv2_tab_updated(wt->tab, 1);
+}
 
 /* Event Handler Invoke Implementations */
 static HRESULT STDMETHODCALLTYPE on_nav_start(
@@ -222,25 +266,40 @@ static HRESULT STDMETHODCALLTYPE on_nav_start(
         WideCharToMultiByte(CP_UTF8, 0, wuri, -1, u8, sizeof(u8), NULL, NULL);
         CoTaskMemFree(wuri);
 
-        if ((_strnicmp(u8, "about:blank", 11) == 0 || _strnicmp(u8, "data:text/html", 14) == 0) && wt->in_home) {
-            lstrcpynA(wt->tab->url, HOME_URL, sizeof(wt->tab->url));
+        if (wt->allow_internal_nav &&
+            (_strnicmp(u8, "about:blank", 11) == 0 || _strnicmp(u8, "data:text/html", 14) == 0)) {
+            wt->allow_internal_nav = 0;
+            if (wt->in_home) {
+                lstrcpynA(wt->tab->url, HOME_URL, sizeof(wt->tab->url));
+            }
+            if (wt->in_blocked) {
+                return S_OK;
+            }
         } else {
+            wt->allow_internal_nav = 0;
             wt->in_home = 0;
+            wt->in_blocked = 0;
+            if (_strnicmp(u8, "http://", 7) != 0 && _strnicmp(u8, "https://", 8) != 0) {
+                args->lpVtbl->put_Cancel(args, TRUE);
+                show_wv2_blocked_page(wt, u8, L"Blocked Unsafe URL Scheme",
+                    L"4x Browser blocks non-HTTP(S) navigation targets (file, javascript, data, or external handlers).");
+                return S_OK;
+            }
             if (g_adblock_enabled && adblock_is_blocked_url(u8)) {
                 args->lpVtbl->put_Cancel(args, TRUE);
-                wt->tab->blocked_count++;
-                wt->tab->loading = 0;
-                lstrcpynA(wt->tab->url, u8, sizeof(wt->tab->url));
-                lstrcpynA(wt->tab->title, "Blocked by 4x AdBlock", sizeof(wt->tab->title));
-                WCHAR msg[1024];
-                _snwprintf(msg, 1024,
-                    L"<html><body style='background:#0d1117;color:#e6edf3;font-family:Segoe UI,sans-serif;padding:48px;text-align:center'>"
-                    L"<h2>Blocked by 4x AdBlock</h2><p style='color:#8b949e'>Prevented navigation to ad/tracker domain.</p>"
-                    L"<a href='about:blank' onclick='history.back();return false;' style='color:#58a6ff'>Go Back</a></body></html>");
-                msg[1023] = 0;
-                wt->view->lpVtbl->NavigateToString(wt->view, msg);
-                app_on_wv2_tab_updated(wt->tab, 1);
+                show_wv2_blocked_page(wt, u8, L"Blocked by 4x AdBlock",
+                    L"Prevented navigation to ad/tracker domain.");
                 return S_OK;
+            }
+            if (g_adblock_enabled) {
+                BOOL is_redir = FALSE;
+                args->lpVtbl->get_IsRedirected(args, &is_redir);
+                if (!is_redir && adblock_clean_url(u8) > 0) {
+                    args->lpVtbl->put_Cancel(args, TRUE);
+                    wt->tab->blocked_count++;
+                    wv2_navigate(wt->tab, u8);
+                    return S_OK;
+                }
             }
             lstrcpynA(wt->tab->url, u8, sizeof(wt->tab->url));
         }
@@ -268,10 +327,13 @@ static HRESULT STDMETHODCALLTYPE on_src_changed(
         char u8[512];
         WideCharToMultiByte(CP_UTF8, 0, wuri, -1, u8, sizeof(u8), NULL, NULL);
         CoTaskMemFree(wuri);
-        if ((_strnicmp(u8, "about:blank", 11) == 0 || _strnicmp(u8, "data:text/html", 14) == 0) && wt->in_home) {
-            lstrcpynA(wt->tab->url, HOME_URL, sizeof(wt->tab->url));
+        if (_strnicmp(u8, "about:blank", 11) == 0 || _strnicmp(u8, "data:text/html", 14) == 0) {
+            if (wt->in_home) {
+                lstrcpynA(wt->tab->url, HOME_URL, sizeof(wt->tab->url));
+            }
         } else {
             wt->in_home = 0;
+            wt->in_blocked = 0;
             lstrcpynA(wt->tab->url, u8, sizeof(wt->tab->url));
         }
         app_on_wv2_tab_updated(wt->tab, 1);
@@ -360,7 +422,8 @@ static HRESULT STDMETHODCALLTYPE on_new_window(
         WideCharToMultiByte(CP_UTF8, 0, wuri, -1, u8, sizeof(u8), NULL, NULL);
         CoTaskMemFree(wuri);
         args->lpVtbl->put_Handled(args, TRUE);
-        if (g_adblock_enabled && adblock_is_blocked_url(u8)) {
+        if ((_strnicmp(u8, "http://", 7) != 0 && _strnicmp(u8, "https://", 8) != 0) ||
+            (g_adblock_enabled && adblock_is_blocked_url(u8))) {
             wt->tab->blocked_count++;
             app_on_wv2_tab_updated(wt->tab, 0);
         } else if (u8[0]) {
@@ -368,6 +431,22 @@ static HRESULT STDMETHODCALLTYPE on_new_window(
         }
     }
     return S_OK;
+}
+
+static void extract_host_ci(const char *url, char *out, size_t out_sz) {
+    out[0] = '\0';
+    const char *p = strstr(url, "://");
+    p = p ? (p + 3) : url;
+    const char *at = strchr(p, '@');
+    const char *sl = strchr(p, '/');
+    if (at && (!sl || at < sl)) p = at + 1;
+    size_t i = 0;
+    while (p[i] && p[i] != '/' && p[i] != ':' && p[i] != '?' && p[i] != '#' && i < out_sz - 1) {
+        char c = p[i];
+        out[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+        i++;
+    }
+    out[i] = '\0';
 }
 
 static HRESULT STDMETHODCALLTYPE on_web_resource_req(
@@ -382,6 +461,20 @@ static HRESULT STDMETHODCALLTYPE on_web_resource_req(
 
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
     args->lpVtbl->get_ResourceContext(args, &ctx);
+
+    if (ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING ||
+        ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_CSP_VIOLATION_REPORT) {
+        ICoreWebView2WebResourceResponse *resp = NULL;
+        if (SUCCEEDED(g_wv2_env->lpVtbl->CreateWebResourceResponse(
+                g_wv2_env, NULL, 403, L"Blocked by 4x Shield",
+                L"Content-Type: text/plain\r\n", &resp)) && resp) {
+            args->lpVtbl->put_Response(args, resp);
+            resp->lpVtbl->Release(resp);
+            wt->tab->blocked_count++;
+            app_on_wv2_tab_updated(wt->tab, 0);
+        }
+        return S_OK;
+    }
 
     ICoreWebView2WebResourceRequest *req = NULL;
     if (FAILED(args->lpVtbl->get_Request(args, &req)) || !req) return S_OK;
@@ -402,6 +495,18 @@ static HRESULT STDMETHODCALLTYPE on_web_resource_req(
                     resp->lpVtbl->Release(resp);
                     wt->tab->blocked_count++;
                     app_on_wv2_tab_updated(wt->tab, 0);
+                }
+            } else {
+                ICoreWebView2HttpRequestHeaders *hdrs = NULL;
+                if (SUCCEEDED(req->lpVtbl->get_Headers(req, &hdrs)) && hdrs) {
+                    hdrs->lpVtbl->RemoveHeader(hdrs, L"X-Client-Data");
+                    char sub_h[128], top_h[128];
+                    extract_host_ci(u8, sub_h, sizeof(sub_h));
+                    extract_host_ci(wt->tab->url, top_h, sizeof(top_h));
+                    if (sub_h[0] && top_h[0] && strcmp(sub_h, top_h) != 0) {
+                        hdrs->lpVtbl->RemoveHeader(hdrs, L"Referer");
+                    }
+                    hdrs->lpVtbl->Release(hdrs);
                 }
             }
         }
@@ -448,6 +553,35 @@ static HRESULT STDMETHODCALLTYPE on_fullscreen_changed(
     return S_OK;
 }
 
+static HRESULT STDMETHODCALLTYPE on_permission_req(
+    ICoreWebView2PermissionRequestedEventHandler *This,
+    ICoreWebView2 *sender,
+    ICoreWebView2PermissionRequestedEventArgs *args)
+{
+    (void)sender;
+    Wv2SubHandler *h = (Wv2SubHandler *)This;
+    Wv2Tab *wt = h->owner;
+    if (!wt || wt->destroyed) return S_OK;
+
+    BOOL user_init = FALSE;
+    COREWEBVIEW2_PERMISSION_KIND kind = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+    args->lpVtbl->get_IsUserInitiated(args, &user_init);
+    args->lpVtbl->get_PermissionKind(args, &kind);
+
+    if (!user_init ||
+        kind == COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION ||
+        kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS ||
+        kind == COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS ||
+        kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ ||
+        kind == COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS ||
+        kind == COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE ||
+        kind == COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS ||
+        kind == COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES) {
+        args->lpVtbl->put_State(args, COREWEBVIEW2_PERMISSION_STATE_DENY);
+    }
+    return S_OK;
+}
+
 static ICoreWebView2NavigationStartingEventHandlerVtbl g_vt_nav_start = {
     (void *)sub_qi, (void *)sub_add, (void *)sub_rel, on_nav_start
 };
@@ -475,6 +609,9 @@ static ICoreWebView2WebMessageReceivedEventHandlerVtbl g_vt_web_msg = {
 static ICoreWebView2ContainsFullScreenElementChangedEventHandlerVtbl g_vt_fullscr = {
     (void *)sub_qi, (void *)sub_add, (void *)sub_rel, on_fullscreen_changed
 };
+static ICoreWebView2PermissionRequestedEventHandlerVtbl g_vt_perm_req = {
+    (void *)sub_qi, (void *)sub_add, (void *)sub_rel, on_permission_req
+};
 
 static HRESULT STDMETHODCALLTYPE on_ctrl_created(
     ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *This,
@@ -501,13 +638,39 @@ static HRESULT STDMETHODCALLTYPE on_ctrl_created(
             set->lpVtbl->put_IsStatusBarEnabled(set, FALSE);
             set->lpVtbl->put_IsWebMessageEnabled(set, TRUE);
             set->lpVtbl->put_AreDefaultContextMenusEnabled(set, TRUE);
+            set->lpVtbl->put_AreHostObjectsAllowed(set, FALSE);
+            ICoreWebView2Settings4 *set4 = NULL;
+            if (SUCCEEDED(set->lpVtbl->QueryInterface(set, &IID_ICoreWebView2Settings4, (void **)&set4)) && set4) {
+                set4->lpVtbl->put_IsPasswordAutosaveEnabled(set4, FALSE);
+                set4->lpVtbl->put_IsGeneralAutofillEnabled(set4, FALSE);
+                set4->lpVtbl->Release(set4);
+            }
             set->lpVtbl->Release(set);
+        }
+
+        ICoreWebView2_13 *v13 = NULL;
+        if (SUCCEEDED(wt->view->lpVtbl->QueryInterface(wt->view, &IID_ICoreWebView2_13, (void **)&v13)) && v13) {
+            ICoreWebView2Profile *prof = NULL;
+            if (SUCCEEDED(v13->lpVtbl->get_Profile(v13, &prof)) && prof) {
+                ICoreWebView2Profile3 *prof3 = NULL;
+                if (SUCCEEDED(prof->lpVtbl->QueryInterface(prof, &IID_ICoreWebView2Profile3, (void **)&prof3)) && prof3) {
+                    prof3->lpVtbl->put_PreferredTrackingPreventionLevel(prof3, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT);
+                    prof3->lpVtbl->Release(prof3);
+                }
+                prof->lpVtbl->Release(prof);
+            }
+            v13->lpVtbl->Release(v13);
         }
 
         wt->view->lpVtbl->AddWebResourceRequestedFilter(
             wt->view, L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL
         );
-        wt->view->lpVtbl->AddScriptToExecuteOnDocumentCreated(wt->view, g_adblock_js, NULL);
+        WCHAR js_buf[4096];
+        int hdr = _snwprintf(js_buf, 4096, L"(function(){var fps=%u;", (unsigned)(g_fp_seed & 0xFFFFU));
+        if (hdr > 0 && hdr < 3900) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, g_adblock_js, -1, js_buf + hdr, 4096 - hdr);
+            if (n > 0) wt->view->lpVtbl->AddScriptToExecuteOnDocumentCreated(wt->view, js_buf, NULL);
+        }
 
         wt->view->lpVtbl->add_NavigationStarting(wt->view,
             (ICoreWebView2NavigationStartingEventHandler *)&wt->h_nav_start, &wt->tok_nav_start);
@@ -527,6 +690,8 @@ static HRESULT STDMETHODCALLTYPE on_ctrl_created(
             (ICoreWebView2WebMessageReceivedEventHandler *)&wt->h_web_msg, &wt->tok_web_msg);
         wt->view->lpVtbl->add_ContainsFullScreenElementChanged(wt->view,
             (ICoreWebView2ContainsFullScreenElementChangedEventHandler *)&wt->h_fullscr, &wt->tok_fullscr);
+        wt->view->lpVtbl->add_PermissionRequested(wt->view,
+            (ICoreWebView2PermissionRequestedEventHandler *)&wt->h_perm_req, &wt->tok_perm_req);
 
         if (wt->pending_url[0]) {
             wv2_navigate(wt->tab, wt->pending_url);
@@ -578,6 +743,18 @@ static ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandlerVtbl g_vt_env =
 };
 static EnvHandler g_env_handler = { &g_vt_env, 1 };
 
+static int cmp_dotted_ver(const WCHAR *a, const WCHAR *b) {
+    while (*a || *b) {
+        unsigned long va = 0, vb = 0;
+        while (*a >= L'0' && *a <= L'9') { va = va * 10UL + (unsigned long)(*a - L'0'); a++; }
+        while (*b >= L'0' && *b <= L'9') { vb = vb * 10UL + (unsigned long)(*b - L'0'); b++; }
+        if (va != vb) return (va > vb) ? 1 : -1;
+        if (*a == L'.') a++;
+        if (*b == L'.') b++;
+    }
+    return 0;
+}
+
 static int try_load_ebwebview_dir(const WCHAR *base_dir) {
     WCHAR pattern[MAX_PATH];
     _snwprintf(pattern, MAX_PATH, L"%s\\*", base_dir);
@@ -599,8 +776,9 @@ static int try_load_ebwebview_dir(const WCHAR *base_dir) {
             _snwprintf(cand, MAX_PATH, L"%s\\%s\\EBWebView\\x86\\EmbeddedBrowserWebView.dll", base_dir, fd.cFileName);
 #endif
             cand[MAX_PATH - 1] = 0;
-            if (GetFileAttributesW(cand) != INVALID_FILE_ATTRIBUTES) {
-                if (!best_ver[0] || wcscmp(fd.cFileName, best_ver) > 0) {
+            DWORD attr = GetFileAttributesW(cand);
+            if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                if (!best_ver[0] || cmp_dotted_ver(fd.cFileName, best_ver) > 0) {
                     lstrcpynW(best_ver, fd.cFileName, 64);
                     lstrcpynW(best_dll, cand, MAX_PATH);
                 }
@@ -661,9 +839,54 @@ static int find_and_load_wv2_dll(void) {
     return 0;
 }
 
+static void del_tree_w(const WCHAR *dir) {
+    if (!dir || !dir[0]) return;
+    WCHAR pat[MAX_PATH];
+    _snwprintf(pat, MAX_PATH, L"%s\\*", dir);
+    pat[MAX_PATH - 1] = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE hf = FindFirstFileW(pat, &fd);
+    if (hf != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            WCHAR sub[MAX_PATH];
+            _snwprintf(sub, MAX_PATH, L"%s\\%s", dir, fd.cFileName);
+            sub[MAX_PATH - 1] = 0;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                del_tree_w(sub);
+            } else {
+                SetFileAttributesW(sub, FILE_ATTRIBUTE_NORMAL);
+                DeleteFileW(sub);
+            }
+        } while (FindNextFileW(hf, &fd));
+        FindClose(hf);
+    }
+    RemoveDirectoryW(dir);
+}
+
+static void clean_old_sessions(const WCHAR *root_dir) {
+    WCHAR pat[MAX_PATH];
+    _snwprintf(pat, MAX_PATH, L"%s\\S_*", root_dir);
+    pat[MAX_PATH - 1] = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE hf = FindFirstFileW(pat, &fd);
+    if (hf != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                WCHAR sub[MAX_PATH];
+                _snwprintf(sub, MAX_PATH, L"%s\\%s", root_dir, fd.cFileName);
+                sub[MAX_PATH - 1] = 0;
+                if (wcscmp(sub, g_session_dir) != 0) del_tree_w(sub);
+            }
+        } while (FindNextFileW(hf, &fd));
+        FindClose(hf);
+    }
+}
+
 void wv2_init(HWND hwnd) {
     g_wv2_hwnd = hwnd;
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    BCryptGenRandom(NULL, (PUCHAR)&g_fp_seed, sizeof(g_fp_seed), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
 
     if (!find_and_load_wv2_dll()) {
         g_wv2_state = -1;
@@ -680,18 +903,29 @@ void wv2_init(HWND hwnd) {
         return;
     }
 
-    WCHAR data_dir[MAX_PATH] = L"C:\\Users\\Public\\4xBrowserProfile";
-    WCHAR local[MAX_PATH];
-    if (GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH) > 0) {
-        _snwprintf(data_dir, MAX_PATH, L"%s\\4xBrowser", local);
-        data_dir[MAX_PATH - 1] = 0;
-        CreateDirectoryW(data_dir, NULL);
-        _snwprintf(data_dir, MAX_PATH, L"%s\\4xBrowser\\Profile", local);
-        data_dir[MAX_PATH - 1] = 0;
-        CreateDirectoryW(data_dir, NULL);
+    WCHAR root_dir[MAX_PATH] = {0};
+    WCHAR base_env[MAX_PATH] = {0};
+    DWORD pid = GetCurrentProcessId();
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", base_env, MAX_PATH) > 0) {
+        _snwprintf(root_dir, MAX_PATH, L"%s\\4xBrowser", base_env);
+        root_dir[MAX_PATH - 1] = 0;
+        CreateDirectoryW(root_dir, NULL);
+        _snwprintf(g_session_dir, MAX_PATH, L"%s\\S_%lu", root_dir, (unsigned long)pid);
+        g_session_dir[MAX_PATH - 1] = 0;
+        clean_old_sessions(root_dir);
+        CreateDirectoryW(g_session_dir, NULL);
+    } else if (GetTempPathW(MAX_PATH, base_env) > 0) {
+        _snwprintf(g_session_dir, MAX_PATH, L"%s4xB_S_%lu", base_env, (unsigned long)pid);
+        g_session_dir[MAX_PATH - 1] = 0;
+        CreateDirectoryW(g_session_dir, NULL);
+    }
+    if (!g_session_dir[0]) {
+        g_wv2_state = -1;
+        app_on_wv2_ready();
+        return;
     }
 
-    HRESULT hr = fn(TRUE, 0, data_dir, NULL,
+    HRESULT hr = fn(TRUE, 0, g_session_dir, NULL,
         (ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *)&g_env_handler);
     if (FAILED(hr)) {
         g_wv2_state = -1;
@@ -709,6 +943,15 @@ void wv2_shutdown(void) {
         g_wv2_mod = NULL;
     }
     CoUninitialize();
+    if (g_session_dir[0]) {
+        del_tree_w(g_session_dir);
+    }
+}
+
+void wv2_clear_browsing_data(void) {
+    if (g_session_dir[0]) {
+        /* Session uses InPrivate + ephemeral dir; caller resets open tabs */
+    }
 }
 
 int wv2_is_ready(void) { return g_wv2_state == 1; }
@@ -744,8 +987,25 @@ void wv2_attach_tab(Tab *t, HWND parent, RECT bounds) {
     init_sub(&wt->h_res_req,   &g_vt_res_req,   &IID_ICoreWebView2WebResourceRequestedEventHandler, wt);
     init_sub(&wt->h_web_msg,   &g_vt_web_msg,   &IID_ICoreWebView2WebMessageReceivedEventHandler, wt);
     init_sub(&wt->h_fullscr,   &g_vt_fullscr,   &IID_ICoreWebView2ContainsFullScreenElementChangedEventHandler, wt);
+    init_sub(&wt->h_perm_req,  &g_vt_perm_req,  &IID_ICoreWebView2PermissionRequestedEventHandler, wt);
 
     t->wv = wt;
+    ICoreWebView2Environment10 *env10 = NULL;
+    if (SUCCEEDED(g_wv2_env->lpVtbl->QueryInterface(g_wv2_env, &IID_ICoreWebView2Environment10, (void **)&env10)) && env10) {
+        ICoreWebView2ControllerOptions *opts = NULL;
+        if (SUCCEEDED(env10->lpVtbl->CreateCoreWebView2ControllerOptions(env10, &opts)) && opts) {
+            opts->lpVtbl->put_IsInPrivateModeEnabled(opts, TRUE);
+            HRESULT hr = env10->lpVtbl->CreateCoreWebView2ControllerWithOptions(
+                env10, parent, opts,
+                (ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *)&wt->h_ctrl_done
+            );
+            opts->lpVtbl->Release(opts);
+            env10->lpVtbl->Release(env10);
+            if (SUCCEEDED(hr)) return;
+        } else {
+            env10->lpVtbl->Release(env10);
+        }
+    }
     g_wv2_env->lpVtbl->CreateCoreWebView2Controller(
         g_wv2_env, parent,
         (ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *)&wt->h_ctrl_done
@@ -769,6 +1029,7 @@ void wv2_detach_tab(Tab *t) {
         wt->view->lpVtbl->remove_WebResourceRequested(wt->view, wt->tok_res_req);
         wt->view->lpVtbl->remove_WebMessageReceived(wt->view, wt->tok_web_msg);
         wt->view->lpVtbl->remove_ContainsFullScreenElementChanged(wt->view, wt->tok_fullscr);
+        wt->view->lpVtbl->remove_PermissionRequested(wt->view, wt->tok_perm_req);
         wt->view->lpVtbl->Release(wt->view);
         wt->view = NULL;
     }
@@ -808,12 +1069,16 @@ void wv2_navigate(Tab *t, const char *url) {
 
     if (_stricmp(url, HOME_URL) == 0) {
         t->wv->in_home = 1;
+        t->wv->in_blocked = 0;
+        t->wv->allow_internal_nav = 1;
         lstrcpynA(t->title, "4x Browser", sizeof(t->title));
         WCHAR html[4600];
         build_home_html_w(html, 4600);
         t->wv->view->lpVtbl->NavigateToString(t->wv->view, html);
     } else {
         t->wv->in_home = 0;
+        t->wv->in_blocked = 0;
+        t->wv->allow_internal_nav = 0;
         WCHAR wurl[512];
         MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 512);
         t->wv->view->lpVtbl->Navigate(t->wv->view, wurl);
