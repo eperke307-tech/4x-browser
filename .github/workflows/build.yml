@@ -11,6 +11,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write
     defaults:
       run:
         shell: pwsh
@@ -21,7 +23,7 @@ jobs:
       - name: Setup MinGW-w64 toolchain
         uses: msys2/setup-msys2@v2
         with:
-          mssystem: MINGW64
+          msystem: MINGW64
           install: mingw-w64-x86_64-gcc
 
       - name: Build 4xBrowser.exe
