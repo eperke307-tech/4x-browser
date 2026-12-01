@@ -174,6 +174,7 @@ void app_on_load_complete(XWnd wnd, uint32_t gen, Tab *t) {
     wv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     wv.navigationDelegate = self;
     wv.UIDelegate = self;
+    [wv setValue:@NO forKey:@"drawsBackground"];
     return wv;
 }
 
@@ -514,45 +515,58 @@ void app_on_load_complete(XWnd wnd, uint32_t gen, Tab *t) {
 
     NSRect frame = NSMakeRect(120, 120, 1180, 760);
     self.window = [[NSWindow alloc] initWithContentRect:frame
-                                              styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable)
+                                              styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView)
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
-    self.window.title = @"4x Browser - Zero-Trace Hybrid";
+    self.window.title = @"4x Browser";
+    self.window.titleVisibility = NSWindowTitleVisibilityHidden;
+    self.window.titlebarAppearsTransparent = YES;
+    self.window.opaque = NO;
+    self.window.backgroundColor = [NSColor clearColor];
     self.window.delegate = self;
 
-    NSView *root = self.window.contentView;
-    self.tabBar = [[NSStackView alloc] initWithFrame:NSMakeRect(8, frame.size.height - 34, frame.size.width - 16, 28)];
+    NSVisualEffectView *glass = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
+    glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    glass.material = NSVisualEffectMaterialHUDWindow;
+    glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    glass.state = NSVisualEffectStateActive;
+    self.window.contentView = glass;
+
+    NSView *root = glass;
+    self.tabBar = [[NSStackView alloc] initWithFrame:NSMakeRect(76, frame.size.height - 34, frame.size.width - 88, 26)];
     self.tabBar.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     self.tabBar.spacing = 4.0;
     self.tabBar.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
     [root addSubview:self.tabBar];
 
-    CGFloat tbY = frame.size.height - 70;
+    CGFloat tbY = frame.size.height - 68;
     NSButton *bBack = [NSButton buttonWithTitle:@"<" target:self action:@selector(onBack:)];
     NSButton *bFwd  = [NSButton buttonWithTitle:@">" target:self action:@selector(onFwd:)];
-    NSButton *bRel  = [NSButton buttonWithTitle:@"R" target:self action:@selector(onReload:)];
-    NSButton *bHome = [NSButton buttonWithTitle:@"Home" target:self action:@selector(onHome:)];
+    NSButton *bRel  = [NSButton buttonWithTitle:@"↻" target:self action:@selector(onReload:)];
+    NSButton *bHome = [NSButton buttonWithTitle:@"4x" target:self action:@selector(onHome:)];
     NSButton *bNew  = [NSButton buttonWithTitle:@"+" target:self action:@selector(onNewTab:)];
-    bBack.frame = NSMakeRect(8, tbY, 30, 26);
-    bFwd.frame  = NSMakeRect(42, tbY, 30, 26);
-    bRel.frame  = NSMakeRect(76, tbY, 30, 26);
-    bHome.frame = NSMakeRect(110, tbY, 54, 26);
-    bNew.frame  = NSMakeRect(168, tbY, 30, 26);
+    bBack.frame = NSMakeRect(12, tbY, 28, 26);
+    bFwd.frame  = NSMakeRect(42, tbY, 28, 26);
+    bRel.frame  = NSMakeRect(72, tbY, 28, 26);
+    bHome.frame = NSMakeRect(102, tbY, 36, 26);
+    bNew.frame  = NSMakeRect(140, tbY, 28, 26);
 
-    self.urlField = [[NSTextField alloc] initWithFrame:NSMakeRect(204, tbY + 1, frame.size.width - 560, 24)];
+    self.urlField = [[NSTextField alloc] initWithFrame:NSMakeRect(174, tbY + 1, frame.size.width - 496, 24)];
+    self.urlField.placeholderString = @"Search or enter address";
+    self.urlField.bezelStyle = NSTextFieldRoundedBezel;
     self.urlField.target = self;
     self.urlField.action = @selector(onURLSubmit:);
     self.urlField.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
 
-    CGFloat rx = frame.size.width - 348;
-    self.modeBtn   = [NSButton buttonWithTitle:@"Mode: Web" target:self action:@selector(onToggleMode:)];
-    self.shieldBtn = [NSButton buttonWithTitle:@"Shield: ON" target:self action:@selector(onToggleShield:)];
+    CGFloat rx = frame.size.width - 314;
+    self.modeBtn   = [NSButton buttonWithTitle:@"Web" target:self action:@selector(onToggleMode:)];
+    self.shieldBtn = [NSButton buttonWithTitle:@"Shield" target:self action:@selector(onToggleShield:)];
     NSButton *bVault = [NSButton buttonWithTitle:@"Vault" target:self action:@selector(onVault:)];
     NSButton *bWipe  = [NSButton buttonWithTitle:@"Wipe" target:self action:@selector(onWipe:)];
-    self.modeBtn.frame   = NSMakeRect(rx, tbY, 96, 26);
-    self.shieldBtn.frame = NSMakeRect(rx + 100, tbY, 96, 26);
-    bVault.frame         = NSMakeRect(rx + 200, tbY, 68, 26);
-    bWipe.frame          = NSMakeRect(rx + 272, tbY, 68, 26);
+    self.modeBtn.frame   = NSMakeRect(rx, tbY, 72, 26);
+    self.shieldBtn.frame = NSMakeRect(rx + 76, tbY, 76, 26);
+    bVault.frame         = NSMakeRect(rx + 156, tbY, 68, 26);
+    bWipe.frame          = NSMakeRect(rx + 228, tbY, 68, 26);
     self.modeBtn.autoresizingMask   = NSViewMinXMargin | NSViewMinYMargin;
     self.shieldBtn.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
     bVault.autoresizingMask         = NSViewMinXMargin | NSViewMinYMargin;
@@ -560,6 +574,7 @@ void app_on_load_complete(XWnd wnd, uint32_t gen, Tab *t) {
 
     for (NSView *v in @[bBack, bFwd, bRel, bHome, bNew, self.urlField, self.modeBtn, self.shieldBtn, bVault, bWipe]) {
         if (v != self.urlField && v.autoresizingMask == 0) v.autoresizingMask = NSViewMinYMargin;
+        if ([v isKindOfClass:[NSButton class]]) ((NSButton *)v).bezelStyle = NSBezelStyleRounded;
         [root addSubview:v];
     }
 

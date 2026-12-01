@@ -479,25 +479,23 @@ static void new_tab_and_load(const char *url, int full_mode) {
 
 static gboolean draw_logo_cb(GtkWidget *w, cairo_t *cr, gpointer data) {
     (void)w; (void)data;
-    cairo_set_source_rgb(cr, 0.06, 0.09, 0.16);
-    cairo_rectangle(cr, 0, 0, 28, 28);
+    cairo_set_source_rgba(cr, 0.055, 0.071, 0.110, 0.92);
+    cairo_rectangle(cr, 2, 2, 24, 24);
     cairo_fill(cr);
 
-    cairo_set_source_rgb(cr, 0.09, 0.58, 0.82);
-    cairo_move_to(cr, 14, 2);
-    cairo_line_to(cr, 25, 25);
-    cairo_line_to(cr, 19, 25);
-    cairo_line_to(cr, 14, 15);
-    cairo_line_to(cr, 9, 25);
-    cairo_line_to(cr, 3, 25);
-    cairo_close_path(cr);
-    cairo_fill(cr);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.22);
+    cairo_set_line_width(cr, 1.0);
+    cairo_rectangle(cr, 2.5, 2.5, 23, 23);
+    cairo_stroke(cr);
 
-    cairo_set_source_rgb(cr, 0.22, 0.74, 0.97);
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(cr, 9.5);
-    cairo_move_to(cr, 7.5, 24.5);
-    cairo_show_text(cr, "4X");
+    cairo_set_font_size(cr, 11.5);
+    cairo_set_source_rgb(cr, 0.96, 0.97, 0.99);
+    cairo_move_to(cr, 5.5, 18.5);
+    cairo_show_text(cr, "4");
+    cairo_set_source_rgb(cr, 0.49, 0.83, 0.99);
+    cairo_move_to(cr, 14.0, 18.5);
+    cairo_show_text(cr, "x");
     return FALSE;
 }
 
@@ -720,9 +718,25 @@ int main(int argc, char **argv) {
     init_ephemeral_context();
 
     g_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(g_win), "4x Browser - Zero-Trace Hybrid");
+    gtk_window_set_title(GTK_WINDOW(g_win), "4x Browser");
     gtk_window_set_default_size(GTK_WINDOW(g_win), 1180, 760);
     g_signal_connect(g_win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+
+    GdkScreen *scr = gtk_widget_get_screen(g_win);
+    GdkVisual *vis = scr ? gdk_screen_get_rgba_visual(scr) : NULL;
+    if (vis) gtk_widget_set_visual(g_win, vis);
+
+    GtkCssProvider *css = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(css,
+        "window { background-color: rgba(14, 18, 28, 0.86); color: #F1F5F9; }\n"
+        "button { background: rgba(255,255,255,0.06); color: #E2E8F0; border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 3px 9px; }\n"
+        "button:hover { background: rgba(255,255,255,0.14); }\n"
+        "button.suggested-action { background: rgba(125,211,252,0.22); border-color: rgba(125,211,252,0.42); }\n"
+        "entry { background: rgba(255,255,255,0.07); color: #F8FAFC; border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; padding: 4px 12px; }\n"
+        "label { color: rgba(226,232,240,0.68); font-size: 11px; }\n",
+        -1, NULL);
+    gtk_style_context_add_provider_for_screen(scr, GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_add(GTK_CONTAINER(g_win), vbox);
