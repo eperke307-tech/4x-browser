@@ -380,7 +380,7 @@ static void navigate_active(const char *raw_input) {
             load_home_in_webview(lt);
         } else {
             x_lock(&g_tab_cs);
-            html_render_home(lt->core);
+            html_render_home(lt->core, g_exe_size_bytes);
             x_unlock(&g_tab_cs);
             gtk_widget_queue_draw(lt->lite_da);
         }

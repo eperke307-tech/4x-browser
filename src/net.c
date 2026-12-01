@@ -493,30 +493,15 @@ static size_t curl_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata
     }
     if (ctx->is_html) {
         if (!ctx->hp_inited) {
-            html_parse_begin(&ctx->hp, ctx->req->tab);
+            html_parse_begin(&ctx->hp, ctx->req->tab, ctx->cur_url, ctx->req->adblock_enabled, 1);
             ctx->hp_inited = 1;
         }
-        html_parse_chunk(&ctx->hp, (const uint8_t *)ptr, n);
+        html_parse_feed(&ctx->hp, (const char *)ptr, (uint32_t)n);
     } else {
-        /* Plain text / non-HTML fallback: render lines cleanly */
-        char line[140];
-        size_t li = 0;
-        for (size_t i = 0; i < n; i++) {
-            char c = ptr[i];
-            if (c == '\n' || li >= sizeof(line) - 1) {
-                line[li] = '\0';
-                tab_push_line(ctx->req->tab, line, 0, -1, 0, 0);
-                li = 0;
-            } else if (c != '\r') {
-                line[li++] = c;
-            }
-        }
-        if (li > 0) {
-            line[li] = '\0';
-            tab_push_line(ctx->req->tab, line, 0, -1, 0, 0);
-        }
+        /* Plain text / non-HTML fallback: stream directly into tab arena */
+        tab_stream_append(ctx->req->tab, ptr, (uint32_t)n);
     }
-    if (tab_mem_allocated(ctx->req->tab) >= TAB_MEM_CAP - 4096U) {
+    if (tab_mem_allocated(ctx->req->tab) >= TAB_MAX_MEM_BYTES - 4096U) {
         ctx->aborted = 1;
         x_unlock(&g_tab_cs);
         return 0;
@@ -614,7 +599,7 @@ static void *load_worker(void *param) {
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
         curl_easy_setopt(curl, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
-#ifdef CURLOPT_PROTOCOLS_STR
+#if defined(LIBCURL_VERSION_NUM) && (LIBCURL_VERSION_NUM >= 0x075500)
         curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
 #else
         curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);

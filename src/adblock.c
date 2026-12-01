@@ -227,7 +227,7 @@ int adblock_clean_url(char *url) {
     char *hash = strchr(q, '#');
     char frag[256] = {0};
     if (hash) {
-        lstrcpynA(frag, hash, sizeof(frag));
+        x_strcpy(frag, hash, sizeof(frag));
         *hash = '\0';
     }
 

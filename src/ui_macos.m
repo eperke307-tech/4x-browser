@@ -225,7 +225,7 @@ void app_on_load_complete(XWnd wnd, uint32_t gen, Tab *t) {
             [self loadHomeInTab:mt];
         } else {
             x_lock(&g_tab_cs);
-            html_render_home(mt.core);
+            html_render_home(mt.core, g_exe_size_bytes);
             x_unlock(&g_tab_cs);
             [mt.liteView setNeedsDisplay:YES];
         }
