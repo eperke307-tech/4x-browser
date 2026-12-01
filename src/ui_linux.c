@@ -103,8 +103,8 @@ static void apply_shield_to_webview(WebKitWebView *wv) {
 
 static void load_home_in_webview(LinuxTab *lt) {
     char html[6144];
-    build_home_html_u8(html, sizeof(html), g_adblock_enabled,
-                       adblock_rule_count(), g_total_blocked, g_exe_size_bytes);
+    build_home_html_u8(html, sizeof(html), g_dark_mode,
+                       adblock_rule_count(), g_adblock_enabled, "Ctrl");
     x_strcpy(lt->core->url, "about:4x", sizeof(lt->core->url));
     x_strcpy(lt->core->title, "4x Start", sizeof(lt->core->title));
     webkit_web_view_load_html(WEBKIT_WEB_VIEW(lt->wv), html, "about:blank");
@@ -211,6 +211,7 @@ static gboolean on_lite_draw(GtkWidget *widget, cairo_t *cr, gpointer user_data)
     if (max_w < 200) max_w = 200;
     int line_h = 22;
     uint8_t cur_style = 0;
+    int in_link = 0;
 
     char word[256];
     uint32_t wi = 0;
@@ -228,10 +229,10 @@ static gboolean on_lite_draw(GtkWidget *widget, cairo_t *cr, gpointer user_data)
                 y += line_h;
             }
             if (y > -30 && y < alloc.height + 30) {
-                if (cur_style & ST_HEADING) {
+                if (cur_style == STY_H1 || cur_style == STY_H2 || cur_style == STY_H3) {
                     cairo_set_source_rgb(cr, 0.22, 0.74, 0.97);
                     cairo_set_font_size(cr, 18.0);
-                } else if (cur_style & ST_LINK) {
+                } else if (in_link) {
                     cairo_set_source_rgb(cr, 0.38, 0.65, 0.98);
                     cairo_set_font_size(cr, 14.0);
                 } else {
@@ -250,9 +251,10 @@ static gboolean on_lite_draw(GtkWidget *widget, cairo_t *cr, gpointer user_data)
             cur_style = s[++i];
         } else if (b == OP_LINK_START && i + 2 < slen) {
             uint16_t ulen = (uint16_t)(s[i + 1] | (s[i + 2] << 8));
+            in_link = 1;
             i += 2 + ulen;
         } else if (b == OP_LINK_END) {
-            /* end link */
+            in_link = 0;
         } else if (b == OP_INPUT && i + 1 < slen) {
             i++;
         } else if (b == '\n') {
@@ -447,10 +449,7 @@ static void new_tab_and_load(const char *url, int full_mode) {
     lt->wv = webkit_web_view_new_with_context(g_ephemeral_ctx);
     WebKitSettings *st = webkit_web_view_get_settings(WEBKIT_WEB_VIEW(lt->wv));
     webkit_settings_set_enable_page_cache(st, FALSE);
-    webkit_settings_set_enable_offline_web_application_cache(st, FALSE);
     webkit_settings_set_enable_webgl(st, FALSE);
-    webkit_settings_set_enable_dns_prefetching(st, FALSE);
-    webkit_settings_set_enable_hyperlink_auditing(st, FALSE);
     webkit_settings_set_enable_media_stream(st, FALSE);
     apply_shield_to_webview(WEBKIT_WEB_VIEW(lt->wv));
 

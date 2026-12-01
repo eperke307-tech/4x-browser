@@ -41,6 +41,7 @@ static MacBrowserController *g_ctrl = nil;
     if (maxW < 200.0) maxW = 200.0;
     CGFloat lineH = 22.0;
     uint8_t curStyle = 0;
+    int inLink = 0;
 
     NSFont *normFont = [NSFont systemFontOfSize:14.0];
     NSFont *headFont = [NSFont boldSystemFontOfSize:18.0];
@@ -59,8 +60,9 @@ static MacBrowserController *g_ctrl = nil;
             word[wi] = '\0';
             NSString *str = [NSString stringWithUTF8String:word];
             if (str) {
-                NSFont *f = (curStyle & ST_HEADING) ? headFont : normFont;
-                NSColor *c = (curStyle & ST_HEADING) ? headCol : ((curStyle & ST_LINK) ? linkCol : normCol);
+                BOOL isHead = (curStyle == STY_H1 || curStyle == STY_H2 || curStyle == STY_H3);
+                NSFont *f = isHead ? headFont : normFont;
+                NSColor *c = isHead ? headCol : (inLink ? linkCol : normCol);
                 NSDictionary *attrs = @{ NSFontAttributeName: f, NSForegroundColorAttributeName: c };
                 NSSize sz = [str sizeWithAttributes:attrs];
                 if (x > 24.0 && x + sz.width > 24.0 + maxW) {
@@ -80,8 +82,10 @@ static MacBrowserController *g_ctrl = nil;
             curStyle = s[++i];
         } else if (b == OP_LINK_START && i + 2 < slen) {
             uint16_t ulen = (uint16_t)(s[i + 1] | (s[i + 2] << 8));
+            inLink = 1;
             i += 2 + ulen;
         } else if (b == OP_LINK_END) {
+            inLink = 0;
         } else if (b == OP_INPUT && i + 1 < slen) {
             i++;
         } else if (b == '\n') {
@@ -173,8 +177,8 @@ void app_on_load_complete(XWnd wnd, uint32_t gen, Tab *t) {
 
 - (void)loadHomeInTab:(MacTab *)mt {
     char html[6144];
-    build_home_html_u8(html, sizeof(html), g_adblock_enabled,
-                       adblock_rule_count(), g_total_blocked, g_exe_size_bytes);
+    build_home_html_u8(html, sizeof(html), g_dark_mode,
+                       adblock_rule_count(), g_adblock_enabled, "Cmd");
     x_strcpy(mt.core->url, "about:4x", sizeof(mt.core->url));
     x_strcpy(mt.core->title, "4x Start", sizeof(mt.core->title));
     NSString *ns = [NSString stringWithUTF8String:html];
