@@ -953,25 +953,20 @@ static void draw_label_center(HDC hdc, RECT rc, const WCHAR *txt, FontId fid, CO
     SelectObject(hdc, old);
 }
 
-/* Minimalist Tahoe squircle '4x' logo drawn crisply in top-left of tab strip */
+/* Minimalist black + purple 'X' badge in top-left of tab strip */
 static void draw_logo_badge(HDC hdc, RECT rc, Palette pal, int hovered) {
-    COLORREF bg = hovered ? RGB(24, 32, 48) : RGB(14, 18, 28);
-    COLORREF bdr = hovered ? RGB(125, 211, 252) : RGB(52, 64, 84);
+    COLORREF bg = hovered ? RGB(20, 14, 34) : RGB(5, 5, 8);
+    COLORREF bdr = hovered ? RGB(192, 132, 252) : RGB(126, 34, 206);
     draw_round_box(hdc, rc, bg, bdr, S(7));
     (void)pal;
 
-    int cx = (rc.left + rc.right) / 2;
-    HFONT fnt = CreateFontW(-S(12), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+    HFONT fnt = CreateFontW(-S(13), 0, 0, 0, FW_EXTRABOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
         DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
     HFONT old_f = (HFONT)SelectObject(hdc, fnt);
     SetBkMode(hdc, TRANSPARENT);
-    RECT r4 = { rc.left + S(1), rc.top, cx, rc.bottom };
-    RECT rx = { cx, rc.top, rc.right - S(1), rc.bottom };
-    SetTextColor(hdc, RGB(244, 247, 252));
-    DrawTextW(hdc, L"4", 1, &r4, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    SetTextColor(hdc, RGB(125, 211, 252));
-    DrawTextW(hdc, L"x", 1, &rx, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SetTextColor(hdc, RGB(192, 132, 252));
+    DrawTextW(hdc, L"X", 1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     SelectObject(hdc, old_f);
     DeleteObject(fnt);
@@ -2346,12 +2341,11 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmdLine, int nShow) {
     RegisterClassW(&wc);
 
     g_hwnd = CreateWindowExW(
-        WS_EX_LAYERED, wc.lpszClassName, APP_NAME_W,
+        0, wc.lpszClassName, APP_NAME_W,
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, 1140, 800,
         NULL, NULL, hInst, NULL
     );
-    SetLayeredWindowAttributes(g_hwnd, 0, 244, LWA_ALPHA);
     {
         HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
         if (dwm) {

@@ -479,23 +479,20 @@ static void new_tab_and_load(const char *url, int full_mode) {
 
 static gboolean draw_logo_cb(GtkWidget *w, cairo_t *cr, gpointer data) {
     (void)w; (void)data;
-    cairo_set_source_rgba(cr, 0.055, 0.071, 0.110, 0.92);
+    cairo_set_source_rgba(cr, 0.02, 0.02, 0.03, 1.0);
     cairo_rectangle(cr, 2, 2, 24, 24);
     cairo_fill(cr);
 
-    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.22);
-    cairo_set_line_width(cr, 1.0);
+    cairo_set_source_rgba(cr, 0.66, 0.33, 0.97, 0.65);
+    cairo_set_line_width(cr, 1.2);
     cairo_rectangle(cr, 2.5, 2.5, 23, 23);
     cairo_stroke(cr);
 
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(cr, 11.5);
-    cairo_set_source_rgb(cr, 0.96, 0.97, 0.99);
-    cairo_move_to(cr, 5.5, 18.5);
-    cairo_show_text(cr, "4");
-    cairo_set_source_rgb(cr, 0.49, 0.83, 0.99);
-    cairo_move_to(cr, 14.0, 18.5);
-    cairo_show_text(cr, "x");
+    cairo_set_font_size(cr, 14.0);
+    cairo_set_source_rgb(cr, 0.75, 0.52, 0.99);
+    cairo_move_to(cr, 9.0, 19.5);
+    cairo_show_text(cr, "X");
     return FALSE;
 }
 

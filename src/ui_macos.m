@@ -174,7 +174,6 @@ void app_on_load_complete(XWnd wnd, uint32_t gen, Tab *t) {
     wv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     wv.navigationDelegate = self;
     wv.UIDelegate = self;
-    [wv setValue:@NO forKey:@"drawsBackground"];
     return wv;
 }
 
@@ -184,6 +183,7 @@ void app_on_load_complete(XWnd wnd, uint32_t gen, Tab *t) {
                        adblock_rule_count(), g_adblock_enabled, "Cmd");
     x_strcpy(mt.core->url, "about:4x", sizeof(mt.core->url));
     x_strcpy(mt.core->title, "4x Start", sizeof(mt.core->title));
+    [mt.wv setValue:@NO forKey:@"drawsBackground"];
     NSString *ns = [NSString stringWithUTF8String:html];
     [mt.wv loadHTMLString:(ns ? ns : @"") baseURL:[NSURL URLWithString:@"about:blank"]];
 }
@@ -269,6 +269,7 @@ void app_on_load_complete(XWnd wnd, uint32_t gen, Tab *t) {
     x_strcpy(mt.core->url, url, sizeof(mt.core->url));
 
     if (mt.fullMode) {
+        [mt.wv setValue:@YES forKey:@"drawsBackground"];
         NSURL *u = [NSURL URLWithString:[NSString stringWithUTF8String:url]];
         if (u) [mt.wv loadRequest:[NSURLRequest requestWithURL:u]];
     } else {
