@@ -15,6 +15,8 @@ uint64_t g_exe_size_bytes = 0;
 
 static uint32_t g_total_blocked = 0;
 
+#define MAX_TABS 16
+
 @class MacBrowserController;
 static MacBrowserController *g_ctrl = nil;
 

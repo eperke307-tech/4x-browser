@@ -29,6 +29,7 @@ typedef struct {
     char       hovered_url[512];
 } LinuxTab;
 
+#define MAX_TABS 16
 static LinuxTab *g_tabs[MAX_TABS];
 static int g_tab_count = 0;
 static int g_active_tab = -1;
