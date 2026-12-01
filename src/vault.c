@@ -111,8 +111,10 @@ cleanup:
         if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, VAULT_NONCE_LEN, NULL) != 1) goto done;
         if (EVP_EncryptInit_ex(ctx, NULL, NULL, key, nonce) != 1) goto done;
         if (aad_len > 0 && EVP_EncryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1) goto done;
+        len = 0;
         if (in_len > 0 && EVP_EncryptUpdate(ctx, out_buf, &len, in_buf, (int)in_len) != 1) goto done;
         total = len;
+        len = 0;
         if (EVP_EncryptFinal_ex(ctx, out_buf + total, &len) != 1) goto done;
         total += len;
         if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, VAULT_TAG_LEN, tag) != 1) goto done;
@@ -122,8 +124,10 @@ cleanup:
         if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, VAULT_NONCE_LEN, NULL) != 1) goto done;
         if (EVP_DecryptInit_ex(ctx, NULL, NULL, key, nonce) != 1) goto done;
         if (aad_len > 0 && EVP_DecryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1) goto done;
+        len = 0;
         if (in_len > 0 && EVP_DecryptUpdate(ctx, out_buf, &len, in_buf, (int)in_len) != 1) goto done;
         total = len;
+        len = 0;
         if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, VAULT_TAG_LEN, tag) != 1) goto done;
         if (EVP_DecryptFinal_ex(ctx, out_buf + total, &len) <= 0) goto done;
         total += len;
