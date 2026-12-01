@@ -117,6 +117,10 @@ int app_tab_is_alive(const Tab *t, uint32_t gen) {
     return 0;
 }
 
+void app_on_load_complete(XWnd wnd, uint32_t gen, Tab *t) {
+    PostMessageW(wnd, WM_APP_LOAD_COMPLETE, (WPARAM)gen, (LPARAM)t);
+}
+
 static Tab *active_tab(void) {
     if (g_active_tab >= 0 && g_active_tab < g_tab_count) {
         return g_tabs[g_active_tab];

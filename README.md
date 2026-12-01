@@ -1,66 +1,46 @@
-<p align="center">
-  <img src="assets/4x_logo.png" alt="4x Browser Logo" width="110" />
-</p>
+# 4x Browser
 
-<h1 align="center">4x Browser</h1>
+An ultra-lightweight, privacy-first, **Zero-Trace Hybrid Web Browser** written in native C / Objective-C for **Windows**, **Linux**, and **macOS** (~207 KB Windows executable).
 
-<p align="center">
-  Ultra-minimalist, hardened, untraceable hybrid Windows browser in pure C (~208 KB standalone binary).
-</p>
+## Key Features
+- **Cross-Platform Native Engines:**
+  - **Windows:** Native Win32 + Microsoft Edge WebView2 (`InPrivate` ephemeral profile + Strict Tracking Prevention)
+  - **Linux:** Native GTK3 + WebKit2GTK (`webkit_web_context_new_ephemeral()`, no-3rd-party cookies, WebGL/DNS-prefetch/media-stream disabled)
+  - **macOS:** Native Cocoa (`AppKit`) + `WKWebView` (`WKWebsiteDataStore.nonPersistentDataStore`)
+- **0.5 MB Lite Mode:** Custom 512 KB per-tab arena HTML/text renderer (`Mode: 0.5MB`) using WinHTTP (Windows) or `libcurl` (Linux/macOS) with TLS 1.2+ and SSRF protection.
+- **4x Shield (AdBlock & Anti-Fingerprinting):**
+  - 81,736-domain Binary Fuse 8-bit filter (`src/adblock_data.h`, ~92 KB)
+  - Tracking parameter stripper (`utm_*`, `fbclid`, `gclid`, `yclid`, etc.)
+  - YouTube ad-skipper + Anti-Fingerprinting JS (`src/shield_js.h`: Canvas noise, AudioContext/WebGL/Hardware spoofing, `navigator.usb`/`bluetooth`/`serial`/`hid` neutralization)
+- **AES-256-GCM + PBKDF2-SHA256 Safe Password Vault:**
+  - First-run Master Password setup (min 8 chars, 200,000 PBKDF2-SHA256 iterations)
+  - Windows CNG (`BCrypt`) on Windows; OpenSSL `libcrypto` (`EVP_aes_256_gcm`) on Linux/macOS
+  - 20-second clipboard auto-clear and 1-click **Wipe** session shredder
+- **Redesigned `about:4x` Start Page:** Glassmorphic DuckDuckGo search, live Shield/Vault status pills, and strict CSP (`default-src 'none';`).
 
-<p align="center">
-  <a href="https://github.com/eperke307-tech/4x-browser/releases/latest/download/4xBrowser.exe"><strong>Download 4xBrowser.exe (Windows x64)</strong></a>
-</p>
+## Download
+Grab the latest pre-built binaries from [GitHub Releases](https://github.com/eperke307-tech/4x-browser/releases):
+- **Windows:** `4xBrowser.exe`
+- **Linux (x64):** `4xBrowser-linux-x64.tar.gz`
+- **macOS:** `4xBrowser-macos.zip` (`4xBrowser.app`)
 
----
+## Building from Source
 
-## Features
-
-- **Tiny Hardened Binary (`< 210 KB`):** Compiles into a single Win32 executable (`4xBrowser.exe`) with ASLR, High-Entropy VA, DEP/NX, Stack Protector (`-fstack-protector-strong`), heap corruption termination, and CWD DLL-hijack mitigation.
-- **Untraceable Mode (Zero-Trace by Default):**
-  - **Ephemeral InPrivate Sessions:** Full Web Mode launches in WebView2 `InPrivate` mode inside a per-PID temp folder deleted on exit, with Strict Tracking Prevention and disabled browser password autosave/autofill.
-  - **Anti-Fingerprinting Shield:** Session-randomized Canvas & AudioContext noise, masked WebGL GPU strings, normalized `hardwareConcurrency` / `deviceMemory`, neutralized `navigator.sendBeacon` & `getBattery()`, WebRTC LAN IP candidate filtering, `DNT: 1` / `Sec-GPC: 1`, and cross-origin `Referer` stripping.
-  - **1-Click Session Wipe (`Wipe` / `Ctrl+Shift+Del`):** Instantly nukes open tabs, RAM history, clipboard, and locks the Vault.
-- **Encrypted Safe Password Vault (`Vault` / `Ctrl+Shift+V`):**
-  - First-launch Master Password setup (`min 8 chars`), encrypted locally using **AES-256-GCM** + **PBKDF2-HMAC-SHA256** (`200,000` iterations, Windows CNG `bcrypt`).
-  - Built-in CSPRNG 20-character strong password generator, brute-force cooldown, 5-minute auto-lock, `SecureZeroMemory` wiping, and 20-second clipboard auto-clear.
-- **Hybrid Dual-Engine Architecture (1-click toggle):**
-  - **Full Web Mode (WebView2):** Uses Windows's preinstalled Microsoft Edge WebView2 runtime so **YouTube**, modern JS web apps, video/audio, fullscreen playback, and full CSS work smoothly.
-  - **0.5 MB Lite Mode:** Built-in native C streaming HTML/UTF-8 reader engine over TLS 1.2/1.3 (cookies & NTLM auth disabled, SSRF redirect protection, XSS escaping, scheme allowlist) with a **hard 512 KB (0.50 MB) per-tab memory arena cap** (`tab.c`).
-- **81,736-Domain Ad, Tracker & Telemetry Blocker (`92.00 KB` Binary Fuse Filter):**
-  - Blocks ad/tracker/telemetry/fingerprinting requests, strips tracking query parameters (`utm_*`, `fbclid`, `gclid`, `_ga`, YouTube/Spotify `si`, etc.), blocks `PING`/`CSP_REPORT` beacons, hides cookie banners, and injects a YouTube ad-skipper.
-- **Minimalist Graphical UI:** Arch-inspired `4X` logo & `about:4x` start page, dark/light theme toggle, multi-tab strip, and keyboard shortcuts.
-
-## Shortcuts
-
-| Shortcut | Action |
-|---|---|
-| `Ctrl+L` / `Alt+D` | Focus address bar |
-| `Ctrl+T` | New tab |
-| `Ctrl+W` | Close current tab |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch tabs |
-| `Ctrl+Shift+V` | Open / Unlock Safe Password Vault |
-| `Ctrl+Shift+Del` | Wipe Session (clear tabs, clipboard & lock Vault) |
-| `F5` / `Ctrl+R` | Reload |
-| `Alt+Left` / `Alt+Right` | Back / Forward |
-| `Middle-click` / `Ctrl+Click` (Lite) | Open link in new tab |
-
-## Building from Source (Windows)
-
-Requires MinGW-w64 (`gcc` + `windres`), PowerShell, and Python 3 (only needed if regenerating `adblock_data.h` or the icon).
-
+### Windows (MinGW-w64)
 ```powershell
 .\build.ps1
 ```
 
-To refresh the embedded ad-blocker domain filter before building:
-
-```powershell
-.\build.ps1 -UpdateAdblock
+### Linux (Debian/Ubuntu)
+```bash
+sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev libssl-dev pkg-config
+chmod +x build_linux.sh
+./build_linux.sh
 ```
 
-`build.ps1` automatically fetches `WebView2.h` from the official `Microsoft.Web.WebView2` NuGet package if `tools/wv2/WebView2.h` is not present.
-
-## License
-
-[MIT](LICENSE)
+### macOS (Xcode CLT + Homebrew)
+```bash
+brew install openssl@3
+chmod +x build_macos.sh
+./build_macos.sh
+```

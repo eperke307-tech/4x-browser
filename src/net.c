@@ -1,7 +1,21 @@
 #include "browser.h"
-#include <winhttp.h>
 #include <string.h>
 #include <stdio.h>
+
+static void shrink_stream_to_fit(Tab *t) {
+    if (!t || !t->stream || t->stream_len == 0) return;
+    if (t->stream_cap > t->stream_len + 2048U) {
+        uint8_t *p = (uint8_t *)x_realloc(t->stream, t->stream_len);
+        if (p) {
+            t->stream = p;
+            t->stream_cap = t->stream_len;
+        }
+    }
+}
+
+#ifdef _WIN32
+
+#include <winhttp.h>
 
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
@@ -49,17 +63,6 @@ void net_shutdown(void) {
     if (g_session) {
         WinHttpCloseHandle(g_session);
         g_session = NULL;
-    }
-}
-
-static void shrink_stream_to_fit(Tab *t) {
-    if (!t || !t->stream || t->stream_len == 0) return;
-    if (t->stream_cap > t->stream_len + 2048U) {
-        uint8_t *p = (uint8_t *)HeapReAlloc(GetProcessHeap(), 0, t->stream, t->stream_len);
-        if (p) {
-            t->stream = p;
-            t->stream_cap = t->stream_len;
-        }
     }
 }
 
@@ -401,7 +404,7 @@ static DWORD WINAPI load_worker(LPVOID param) {
         LeaveCriticalSection(&g_tab_cs);
     }
 
-    PostMessageW(req->hwnd, WM_APP_LOAD_COMPLETE, (WPARAM)req->gen, (LPARAM)req->tab);
+    app_on_load_complete(req->hwnd, req->gen, req->tab);
     HeapFree(GetProcessHeap(), 0, req);
     return 0;
 }
@@ -420,3 +423,296 @@ int net_start_load(const LoadRequest *req_in) {
     CloseHandle(th);
     return 1;
 }
+
+#else /* POSIX (Linux / macOS) via libcurl + pthread */
+
+#include <curl/curl.h>
+#include <pthread.h>
+#include <stdlib.h>
+
+void net_init(void) {
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+}
+
+void net_shutdown(void) {
+    curl_global_cleanup();
+}
+
+typedef struct {
+    LoadRequest *req;
+    HtmlParser   hp;
+    char         cur_url[512];
+    int          hp_inited;
+    int          aborted;
+    int          is_html;
+    char         redirect_loc[512];
+    int          status_code;
+} CurlFetchCtx;
+
+static size_t curl_header_cb(char *buffer, size_t size, size_t nitems, void *userdata) {
+    size_t total = size * nitems;
+    CurlFetchCtx *ctx = (CurlFetchCtx *)userdata;
+    if (!ctx || total == 0) return total;
+
+    if (total > 9 && x_strnicmp(buffer, "Location:", 9) == 0) {
+        const char *p = buffer + 9;
+        size_t rem = total - 9;
+        while (rem > 0 && (*p == ' ' || *p == '\t')) { p++; rem--; }
+        while (rem > 0 && (p[rem - 1] == '\r' || p[rem - 1] == '\n' || p[rem - 1] == ' ')) rem--;
+        if (rem > 0) {
+            if (rem >= sizeof(ctx->redirect_loc)) rem = sizeof(ctx->redirect_loc) - 1;
+            memcpy(ctx->redirect_loc, p, rem);
+            ctx->redirect_loc[rem] = '\0';
+        }
+    } else if (total > 13 && x_strnicmp(buffer, "Content-Type:", 13) == 0) {
+        /* Check if text/html or xhtml */
+        char tmp[128];
+        size_t n = total - 13;
+        if (n >= sizeof(tmp)) n = sizeof(tmp) - 1;
+        memcpy(tmp, buffer + 13, n);
+        tmp[n] = '\0';
+        for (size_t i = 0; tmp[i]; i++) {
+            if (tmp[i] >= 'A' && tmp[i] <= 'Z') tmp[i] += 'a' - 'A';
+        }
+        ctx->is_html = (strstr(tmp, "text/html") != NULL || strstr(tmp, "application/xhtml") != NULL);
+    }
+    return total;
+}
+
+static size_t curl_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    size_t n = size * nmemb;
+    CurlFetchCtx *ctx = (CurlFetchCtx *)userdata;
+    if (!ctx || n == 0) return n;
+    if (ctx->status_code >= 300 && ctx->status_code < 400) return n;
+
+    x_lock(&g_tab_cs);
+    if (!app_tab_is_alive(ctx->req->tab, ctx->req->gen)) {
+        x_unlock(&g_tab_cs);
+        ctx->aborted = 1;
+        return 0;
+    }
+    if (ctx->is_html) {
+        if (!ctx->hp_inited) {
+            html_parse_begin(&ctx->hp, ctx->req->tab);
+            ctx->hp_inited = 1;
+        }
+        html_parse_chunk(&ctx->hp, (const uint8_t *)ptr, n);
+    } else {
+        /* Plain text / non-HTML fallback: render lines cleanly */
+        char line[140];
+        size_t li = 0;
+        for (size_t i = 0; i < n; i++) {
+            char c = ptr[i];
+            if (c == '\n' || li >= sizeof(line) - 1) {
+                line[li] = '\0';
+                tab_push_line(ctx->req->tab, line, 0, -1, 0, 0);
+                li = 0;
+            } else if (c != '\r') {
+                line[li++] = c;
+            }
+        }
+        if (li > 0) {
+            line[li] = '\0';
+            tab_push_line(ctx->req->tab, line, 0, -1, 0, 0);
+        }
+    }
+    if (tab_mem_allocated(ctx->req->tab) >= TAB_MEM_CAP - 4096U) {
+        ctx->aborted = 1;
+        x_unlock(&g_tab_cs);
+        return 0;
+    }
+    x_unlock(&g_tab_cs);
+    return n;
+}
+
+static void *load_worker(void *param) {
+    LoadRequest *req = (LoadRequest *)param;
+    char cur_url[512];
+    x_strcpy(cur_url, req->url, sizeof(cur_url));
+
+    int is_post = req->is_post;
+    char post_data[512];
+    x_strcpy(post_data, req->post_data, sizeof(post_data));
+
+    int done = 0;
+    for (int hop = 0; hop < 6 && !done; hop++) {
+        if (!url_is_safe_scheme(cur_url)) {
+            x_lock(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                html_render_error(req->tab, cur_url, "Blocked unsafe URL scheme.");
+                req->tab->loading = 0;
+            }
+            x_unlock(&g_tab_cs);
+            done = 1;
+            break;
+        }
+        if (url_is_local_host(cur_url)) {
+            x_lock(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                html_render_blocked(req->tab, cur_url, "Blocked local/private network access (SSRF protection).");
+                req->tab->loading = 0;
+            }
+            x_unlock(&g_tab_cs);
+            done = 1;
+            break;
+        }
+        if (g_adblock_enabled && adblock_is_blocked_url(cur_url)) {
+            x_lock(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                html_render_blocked(req->tab, cur_url, "Blocked by 4x Shield (Ad/Tracker Filter).");
+                req->tab->loading = 0;
+            }
+            x_unlock(&g_tab_cs);
+            done = 1;
+            break;
+        }
+        if (g_adblock_enabled) {
+            adblock_clean_url(cur_url);
+        }
+
+        CURL *curl = curl_easy_init();
+        if (!curl) {
+            x_lock(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                html_render_error(req->tab, cur_url, "libcurl initialization failed.");
+                req->tab->loading = 0;
+            }
+            x_unlock(&g_tab_cs);
+            done = 1;
+            break;
+        }
+
+        CurlFetchCtx ctx;
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.req = req;
+        x_strcpy(ctx.cur_url, cur_url, sizeof(ctx.cur_url));
+        ctx.is_html = 1;
+
+        x_lock(&g_tab_cs);
+        if (!app_tab_is_alive(req->tab, req->gen)) {
+            x_unlock(&g_tab_cs);
+            curl_easy_cleanup(curl);
+            done = 1;
+            break;
+        }
+        tab_reset_document(req->tab);
+        x_strcpy(req->tab->url, cur_url, sizeof(req->tab->url));
+        x_unlock(&g_tab_cs);
+
+        struct curl_slist *hdrs = NULL;
+        hdrs = curl_slist_append(hdrs, "DNT: 1");
+        hdrs = curl_slist_append(hdrs, "Sec-GPC: 1");
+        if (is_post) {
+            hdrs = curl_slist_append(hdrs, "Content-Type: application/x-www-form-urlencoded");
+        }
+
+        curl_easy_setopt(curl, CURLOPT_URL, cur_url);
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
+        curl_easy_setopt(curl, CURLOPT_USERAGENT,
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+        curl_easy_setopt(curl, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
+#ifdef CURLOPT_PROTOCOLS_STR
+        curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+#else
+        curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+#endif
+        curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curl_header_cb);
+        curl_easy_setopt(curl, CURLOPT_HEADERDATA, &ctx);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
+
+        if (is_post) {
+            curl_easy_setopt(curl, CURLOPT_POST, 1L);
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, post_data);
+        }
+
+        CURLcode res = curl_easy_perform(curl);
+        long http_code = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+        ctx.status_code = (int)http_code;
+
+        curl_slist_free_all(hdrs);
+        curl_easy_cleanup(curl);
+
+        if (res != CURLE_OK && !ctx.aborted) {
+            x_lock(&g_tab_cs);
+            if (app_tab_is_alive(req->tab, req->gen)) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "Network error: %s", curl_easy_strerror(res));
+                html_render_error(req->tab, cur_url, msg);
+                req->tab->loading = 0;
+            }
+            x_unlock(&g_tab_cs);
+            done = 1;
+            break;
+        }
+
+        if (http_code >= 300 && http_code < 400 && ctx.redirect_loc[0]) {
+            char next_url[512];
+            url_resolve(cur_url, ctx.redirect_loc, next_url, sizeof(next_url));
+            x_strcpy(cur_url, next_url, sizeof(cur_url));
+            if (http_code == 302 || http_code == 303) {
+                is_post = 0;
+                post_data[0] = '\0';
+            }
+            continue;
+        }
+
+        x_lock(&g_tab_cs);
+        if (app_tab_is_alive(req->tab, req->gen)) {
+            if (ctx.hp_inited) {
+                html_parse_end(&ctx.hp);
+            } else if (!req->tab->title[0]) {
+                x_strcpy(req->tab->title, cur_url, sizeof(req->tab->title));
+            }
+            shrink_stream_to_fit(req->tab);
+            if (req->push_history) {
+                tab_history_push(req->tab, req->tab->url);
+            }
+            req->tab->loading = 0;
+        }
+        x_unlock(&g_tab_cs);
+        done = 1;
+    }
+
+    if (!done) {
+        x_lock(&g_tab_cs);
+        if (app_tab_is_alive(req->tab, req->gen)) {
+            html_render_error(req->tab, cur_url, "Too many HTTP redirects.");
+            req->tab->loading = 0;
+        }
+        x_unlock(&g_tab_cs);
+    }
+
+    app_on_load_complete(req->hwnd, req->gen, req->tab);
+    x_free(req);
+    return NULL;
+}
+
+int net_start_load(const LoadRequest *req_in) {
+    if (!req_in) return 0;
+    LoadRequest *req = (LoadRequest *)x_alloc(sizeof(LoadRequest));
+    if (!req) return 0;
+    *req = *req_in;
+
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    int rc = pthread_create(&th, &attr, load_worker, req);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
+        x_free(req);
+        return 0;
+    }
+    return 1;
+}
+
+#endif /* _WIN32 */

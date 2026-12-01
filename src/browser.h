@@ -1,6 +1,11 @@
 #ifndef BROWSER_H
 #define BROWSER_H
 
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -10,13 +15,55 @@
 #ifndef _UNICODE
 #define _UNICODE
 #endif
-
 #include <windows.h>
-#include <stdint.h>
-#include <stddef.h>
 
+typedef CRITICAL_SECTION XMutex;
+typedef HWND             XWnd;
+#define x_lock_init(m)   InitializeCriticalSection(m)
+#define x_lock_destroy(m) DeleteCriticalSection(m)
+#define x_lock(m)        EnterCriticalSection(m)
+#define x_unlock(m)      LeaveCriticalSection(m)
+#define x_stricmp        _stricmp
+#define x_strnicmp       _strnicmp
+#define x_strcpy(d,s,n)  lstrcpynA((d),(s),(int)(n))
+#define x_alloc(n)       HeapAlloc(GetProcessHeap(), 0, (n))
+#define x_zalloc(n)      HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (n))
+#define x_realloc(p,n)   HeapReAlloc(GetProcessHeap(), 0, (p), (n))
+#define x_free(p)        HeapFree(GetProcessHeap(), 0, (p))
+#define x_secure_zero(p,n) SecureZeroMemory((p),(n))
+#else
+#include <stdlib.h>
+#include <strings.h>
+#include <pthread.h>
+
+typedef pthread_mutex_t  XMutex;
+typedef void            *XWnd;
+#define x_lock_init(m)   pthread_mutex_init((m), NULL)
+#define x_lock_destroy(m) pthread_mutex_destroy(m)
+#define x_lock(m)        pthread_mutex_lock(m)
+#define x_unlock(m)      pthread_mutex_unlock(m)
+#define x_stricmp        strcasecmp
+#define x_strnicmp       strncasecmp
+#define x_alloc(n)       malloc(n)
+#define x_zalloc(n)      calloc(1, (n))
+#define x_realloc(p,n)   realloc((p), (n))
+#define x_free(p)        free(p)
+static inline void x_strcpy(char *dst, const char *src, size_t n) {
+    if (!dst || !n) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t i = 0;
+    while (i + 1 < n && src[i]) { dst[i] = src[i]; i++; }
+    dst[i] = '\0';
+}
+static inline void x_secure_zero(void *p, size_t n) {
+    volatile uint8_t *vp = (volatile uint8_t *)p;
+    while (n--) *vp++ = 0;
+}
+#endif
+
+#define APP_NAME_A          "4x Browser"
 #define APP_NAME_W          L"4x Browser"
-#define APP_VERSION_A       "2.1.0"
+#define APP_VERSION_A       "3.0.0"
 #define HOME_URL            "about:4x"
 #define IDI_APP_ICON        1
 
@@ -210,7 +257,7 @@ void     url_resolve(const char *base, const char *rel, char *out, size_t out_sz
 
 /* net.c */
 typedef struct {
-    HWND     hwnd;
+    XWnd     hwnd;
     Tab     *tab;
     uint32_t gen;
     char     url[512];
@@ -225,7 +272,8 @@ void     net_init(void);
 void     net_shutdown(void);
 int      net_start_load(const LoadRequest *req);
 
-/* wv2.c */
+/* wv2.c (Windows) / native WebKit callbacks */
+#ifdef _WIN32
 void     wv2_init(HWND hwnd);
 void     wv2_shutdown(void);
 int      wv2_is_ready(void);
@@ -241,6 +289,7 @@ void     wv2_reload(Tab *t);
 void     wv2_stop(Tab *t);
 void     wv2_focus(Tab *t);
 void     wv2_clear_browsing_data(void);
+#endif
 
 /* vault.c */
 #define VAULT_MAX_ENTRIES   64
@@ -252,15 +301,15 @@ typedef struct {
     char pass[96];
 } VaultEntry;
 
-void     vault_get_default_path(WCHAR *out, size_t out_chars);
-int      vault_exists_at(const WCHAR *path);
+void     vault_get_default_path(char *out, size_t out_chars);
+int      vault_exists_at(const char *path);
 int      vault_exists(void);
 int      vault_is_unlocked(void);
-int      vault_create_at(const WCHAR *path, const char *master_pw);
+int      vault_create_at(const char *path, const char *master_pw);
 int      vault_create(const char *master_pw);
-int      vault_unlock_at(const WCHAR *path, const char *master_pw);
+int      vault_unlock_at(const char *path, const char *master_pw);
 int      vault_unlock(const char *master_pw);
-int      vault_save_at(const WCHAR *path);
+int      vault_save_at(const char *path);
 int      vault_save(void);
 void     vault_lock(void);
 int      vault_count(void);
@@ -269,13 +318,15 @@ int      vault_set_entry(int idx, const char *site, const char *user, const char
 int      vault_delete_entry(int idx);
 void     vault_gen_password(char *out, size_t out_sz);
 
-/* Shared UI callbacks from wv2.c -> main.c */
-extern CRITICAL_SECTION g_tab_cs;
+/* Shared UI callbacks */
+extern XMutex   g_tab_cs;
 extern int      g_adblock_enabled;
 extern int      g_dark_mode;
 extern uint64_t g_exe_size_bytes;
 
 int      app_tab_is_alive(const Tab *t, uint32_t gen);
+void     app_on_load_complete(XWnd wnd, uint32_t gen, Tab *t);
+#ifdef _WIN32
 void     app_on_wv2_ready(void);
 void     app_on_wv2_tab_updated(Tab *t, int nav_changed);
 void     app_on_wv2_new_tab(const char *url);
@@ -284,5 +335,6 @@ void     app_on_wv2_fullscreen(Tab *t, int is_fs);
 #define WM_APP_LOAD_COMPLETE   (WM_APP + 1)
 #define WM_APP_LOAD_PROGRESS   (WM_APP + 2)
 #define WM_APP_FIRST_RUN_VAULT (WM_APP + 3)
+#endif
 
 #endif /* BROWSER_H */

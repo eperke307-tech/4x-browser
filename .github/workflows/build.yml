@@ -9,10 +9,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  build-windows:
     runs-on: windows-latest
-    permissions:
-      contents: write
     defaults:
       run:
         shell: pwsh
@@ -34,7 +32,7 @@ jobs:
       - name: Run offline core unit tests
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          gcc -O2 -Wall -Wextra -Werror -D__USE_MINGW_ANSI_STDIO=0 -DTEST_OFFLINE_ONLY `
+          gcc -O2 -Wall -Wextra -Werror -D__USE_MINGW_ANSI_STDIO=0 -DTEST_OFFLINE_ONLY -Isrc `
             tests\test_core.c src\tab.c src\adblock.c src\html.c src\net.c src\vault.c `
             -o tests\test_core.exe -lwinhttp -lbcrypt -luser32 -lkernel32
           .\tests\test_core.exe
@@ -46,8 +44,83 @@ jobs:
           name: 4xBrowser-win64
           path: 4xBrowser.exe
 
-      - name: Publish Release on tag
-        if: startsWith(github.ref, 'refs/tags/v')
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install GTK3, WebKit2GTK, libcurl & OpenSSL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev libssl-dev pkg-config
+
+      - name: Build 4xBrowser (Linux)
+        run: |
+          chmod +x build_linux.sh
+          ./build_linux.sh 4xBrowser
+          tar -czf 4xBrowser-linux-x64.tar.gz 4xBrowser assets/4x_logo.png
+
+      - name: Run offline core unit tests
+        run: |
+          gcc -O2 -Wall -Wextra -Werror -DTEST_OFFLINE_ONLY -Isrc \
+            tests/test_core.c src/tab.c src/adblock.c src/html.c src/net.c src/vault.c \
+            -o tests/test_core -lcurl -lcrypto -lpthread
+          ./tests/test_core
+          rm -f tests/test_core
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 4xBrowser-linux-x64
+          path: 4xBrowser-linux-x64.tar.gz
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install OpenSSL 3
+        run: brew install openssl@3
+
+      - name: Build 4xBrowser.app (macOS)
+        run: |
+          chmod +x build_macos.sh
+          ./build_macos.sh
+          ditto -c -k --sequesterRsrc --keepParent 4xBrowser.app 4xBrowser-macos.zip
+
+      - name: Run offline core unit tests
+        run: |
+          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          clang -O2 -Wall -Wextra -Werror -DTEST_OFFLINE_ONLY -Isrc -I"$OPENSSL_PREFIX/include" \
+            tests/test_core.c src/tab.c src/adblock.c src/html.c src/net.c src/vault.c \
+            -o tests/test_core -L"$OPENSSL_PREFIX/lib" -lcrypto -lcurl -lpthread
+          ./tests/test_core
+          rm -f tests/test_core
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 4xBrowser-macos
+          path: 4xBrowser-macos.zip
+
+  release:
+    needs: [build-windows, build-linux, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: 4xBrowser.exe
+          files: |
+            dist/4xBrowser-win64/4xBrowser.exe
+            dist/4xBrowser-linux-x64/4xBrowser-linux-x64.tar.gz
+            dist/4xBrowser-macos/4xBrowser-macos.zip

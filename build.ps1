@@ -54,7 +54,7 @@ New-Item -ItemType Directory -Force -Path $objDir | Out-Null
 & $windres "$root\src\resource.rc" -O coff -o "$objDir\resource.o"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$cflags = @("-Os", "-fstack-protector-strong", "-Wall", "-Wextra", "-Werror", "-D__USE_MINGW_ANSI_STDIO=0", "-ffunction-sections")
+$cflags = @("-Os", "-fstack-protector-strong", "-fno-ident", "-fno-asynchronous-unwind-tables", "-fmerge-all-constants", "-Wall", "-Wextra", "-Werror", "-D__USE_MINGW_ANSI_STDIO=0", "-ffunction-sections")
 & $gcc @cflags -c "$root\src\main.c"    -o "$objDir\main.o"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $gcc @cflags -c "$root\src\tab.c"     -o "$objDir\tab.o"
@@ -67,7 +67,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $gcc @cflags -c "$root\src\vault.c"   -o "$objDir\vault.o"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& $gcc -Os -fstack-protector-strong -Wall -Wextra -Wno-attributes -D__USE_MINGW_ANSI_STDIO=0 -ffunction-sections -isystem "$wv2Dir" -c "$root\src\wv2.c" -o "$objDir\wv2.o"
+& $gcc -Os -fstack-protector-strong -fno-ident -fno-asynchronous-unwind-tables -fmerge-all-constants -Wall -Wextra -Wno-attributes -D__USE_MINGW_ANSI_STDIO=0 -ffunction-sections -isystem "$wv2Dir" -c "$root\src\wv2.c" -o "$objDir\wv2.o"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $out = "$root\$OutName"

@@ -2,6 +2,8 @@
 #define CINTERFACE
 #define WIN32_LEAN_AND_MEAN
 #include "browser.h"
+#include "home_html.h"
+#include "shield_js.h"
 #include <bcrypt.h>
 #include <objbase.h>
 #include <stdio.h>
@@ -111,124 +113,10 @@ static ULONG STDMETHODCALLTYPE sub_rel(void *This) {
 
 /* Arch-inspired 4X Home Page for Full Web Mode */
 static void build_home_html_w(WCHAR *out, size_t out_chars) {
-    const char *bg = g_dark_mode ? "#0d1117" : "#f7f9fc";
-    const char *card = g_dark_mode ? "#161b22" : "#ffffff";
-    const char *fg = g_dark_mode ? "#e6edf3" : "#1f2328";
-    const char *dim = g_dark_mode ? "#8b949e" : "#57606a";
-    const char *brd = g_dark_mode ? "#30363d" : "#d0d7de";
-    const char *acc = g_dark_mode ? "#58a6ff" : "#0969da";
-
-    char u8[4600];
-    _snprintf(u8, sizeof(u8),
-        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-        "<title>4x Browser</title>"
-        "<style>"
-        "*{box-sizing:border-box;margin:0;padding:0;font-family:'Segoe UI',system-ui,sans-serif;}"
-        "body{background:%s;color:%s;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;}"
-        ".wrap{width:100%%;max-width:680px;text-align:center;}"
-        ".logo{width:96px;height:96px;margin:0 auto 12px;animation:bob 3.2s ease-in-out infinite;}"
-        "@keyframes bob{0%%,100%%{transform:translateY(0)}50%%{transform:translateY(-4px)}}"
-        "h1{font-size:28px;font-weight:700;letter-spacing:-0.5px;margin-bottom:6px;}"
-        ".sub{color:%s;font-size:13px;margin-bottom:22px;}"
-        ".pill{display:inline-block;background:%s;border:1px solid %s;border-radius:999px;padding:4px 12px;font-size:12px;color:%s;margin-bottom:20px;}"
-        ".search{display:flex;gap:8px;background:%s;border:1px solid %s;border-radius:14px;padding:6px 8px;margin-bottom:26px;}"
-        ".search input{flex:1;background:transparent;border:none;outline:none;color:%s;font-size:15px;padding:6px 8px;}"
-        ".search button{background:%s;color:#fff;border:none;border-radius:10px;padding:8px 18px;font-weight:600;cursor:pointer;}"
-        ".grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;}"
-        "@media(max-width:560px){.grid{grid-template-columns:repeat(2,1fr);}}"
-        ".tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:%s;border:1px solid %s;border-radius:12px;padding:14px 8px;text-decoration:none;color:%s;font-size:13px;font-weight:600;transition:transform .12s,border-color .12s;}"
-        ".tile:hover{transform:translateY(-2px);border-color:%s;}"
-        ".dot{width:10px;height:10px;border-radius:50%%;}"
-        "</style></head><body><div class='wrap'>"
-        "<svg class='logo' viewBox='0 0 256 256'>"
-        "<defs><clipPath id='al'><polygon points='0,0 128,0 128,130 105,256 0,256'/></clipPath>"
-        "<path id='ap' d='M128,22 C115,55 102,84 86,112 L121,127 L80,121 C60,158 44,190 30,218 C66,196 95,186 112,184 C108,148 115,124 128,124 C141,124 148,148 144,184 C161,186 190,196 226,218 C212,190 196,158 176,121 L137,127 L170,112 C154,84 141,55 128,22 Z'/></defs>"
-        "<rect x='10' y='10' width='236' height='236' rx='54' fill='#0d131f' stroke='#1793d1' stroke-width='7'/>"
-        "<use href='#ap' fill='#1793d1'/>"
-        "<use href='#ap' fill='#38bdf8' clip-path='url(#al)'/>"
-        "<rect x='64' y='145' width='128' height='68' rx='18' fill='#0d131f' stroke='#38bdf8' stroke-width='5.5'/>"
-        "<polygon points='107,158 117,158 117,200 107,200' fill='#f8faff'/>"
-        "<polygon points='107,158 116,158 92,189 82,189' fill='#f8faff'/>"
-        "<polygon points='82,181 122,181 122,190 82,190' fill='#f8faff'/>"
-        "<polygon points='134,158 146,158 173,200 161,200' fill='#38bdf8'/>"
-        "<polygon points='161,158 173,158 146,200 134,200' fill='#38bdf8'/>"
-        "</svg>"
-        "<h1>4x Browser</h1>"
-        "<div class='sub'>Untraceable hybrid browser &bull; InPrivate + Anti-FP + 0.5 MB Lite</div>"
-        "<div class='pill'>4x Shield: %u domains + Anti-Fingerprint (%s)</div>"
-        "<form class='search' action='https://duckduckgo.com/' method='get'>"
-        "<input name='q' placeholder='Search the web or enter URL above...' autofocus>"
-        "<button type='submit'>Search</button></form>"
-        "<div class='grid'>"
-        "<a class='tile' href='https://www.youtube.com/'><span class='dot' style='background:#ff4444'></span>YouTube</a>"
-        "<a class='tile' href='https://www.google.com/'><span class='dot' style='background:#4285f4'></span>Google</a>"
-        "<a class='tile' href='https://en.wikipedia.org/'><span class='dot' style='background:#a3b3c6'></span>Wikipedia</a>"
-        "<a class='tile' href='https://github.com/'><span class='dot' style='background:#7ee787'></span>GitHub</a>"
-        "<a class='tile' href='https://www.reddit.com/'><span class='dot' style='background:#ff6314'></span>Reddit</a>"
-        "<a class='tile' href='https://www.twitch.tv/'><span class='dot' style='background:#9146ff'></span>Twitch</a>"
-        "<a class='tile' href='https://open.spotify.com/'><span class='dot' style='background:#1db954'></span>Spotify</a>"
-        "<a class='tile' href='https://news.ycombinator.com/'><span class='dot' style='background:#ff9900'></span>Hacker News</a>"
-        "</div></div></body></html>",
-        bg, fg, dim, card, brd, acc, card, brd, fg, acc, card, brd, fg, acc,
-        (unsigned)adblock_rule_count(),
-        g_adblock_enabled ? "ON" : "OFF"
-    );
-    u8[sizeof(u8) - 1] = '\0';
+    char u8[6144];
+    build_home_html_u8(u8, sizeof(u8), g_dark_mode, adblock_rule_count(), g_adblock_enabled, "Ctrl");
     MultiByteToWideChar(CP_UTF8, 0, u8, -1, out, (int)out_chars);
 }
-
-/* YouTube + General Web AdBlocker + Untraceable Anti-Fingerprint Shield (UTF-8 to stay compact) */
-static const char g_adblock_js[] =
-    "if(window.__4xInit)return;"
-    "Object.defineProperty(window,'__4xInit',{value:1,writable:false,configurable:false});"
-    "var adb=true;"
-    "const css='ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer,"
-    "ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-statement-banner-renderer,"
-    "#masthead-ad,#player-ads,.ytp-ad-overlay-container,.ytp-ad-message-container,"
-    "#CybotCookiebotDialog,[id*=\"onetrust\"],[class*=\"onetrust\"],.qc-cmp2-container,.fc-consent-root,.cc-window,[id*=\"sp_message\"],"
-    ".adsbygoogle,[id^=\"div-gpt-ad\"],[class*=\"taboola-\"],[id*=\"taboola-\"],[class*=\"outbrain-\"]{display:none!important;}';"
-    "function addCss(){"
-    "if(!adb)return;"
-    "if(!document.getElementById('__4x_adb_css')&&document.documentElement){"
-    "var s=document.createElement('style');s.id='__4x_adb_css';s.textContent=css;document.documentElement.appendChild(s);"
-    "}}"
-    "Object.defineProperty(window,'__4xSetAdb',{value:function(on){adb=!!on;var el=document.getElementById('__4x_adb_css');if(!on&&el)el.remove();if(on)addCss();},writable:false,configurable:false});"
-    "try{"
-    "var dp=Object.defineProperty;"
-    "dp(navigator,'doNotTrack',{get:function(){return '1';},configurable:true});"
-    "dp(navigator,'globalPrivacyControl',{get:function(){return true;},configurable:true});"
-    "dp(navigator,'hardwareConcurrency',{get:function(){return 4;},configurable:true});"
-    "dp(navigator,'deviceMemory',{get:function(){return 8;},configurable:true});"
-    "dp(navigator,'maxTouchPoints',{get:function(){return 0;},configurable:true});"
-    "if(navigator.getBattery)navigator.getBattery=function(){return Promise.reject(new Error('disabled'));};"
-    "navigator.sendBeacon=function(){return true;};"
-    "var d1=(fps&1)?1:-1;"
-    "var oGID=CanvasRenderingContext2D.prototype.getImageData;"
-    "CanvasRenderingContext2D.prototype.getImageData=function(){var r=oGID.apply(this,arguments);if(r&&r.data&&r.data.length>4){r.data[3]^=1;}return r;};"
-    "var oTD=HTMLCanvasElement.prototype.toDataURL;"
-    "HTMLCanvasElement.prototype.toDataURL=function(){if(this.width>0&&this.width<=400&&this.height>0&&this.height<=200){try{var c=document.createElement('canvas');c.width=this.width;c.height=this.height;var g=c.getContext('2d');g.drawImage(this,0,0);var im=oGID.call(g,0,0,1,1);im.data[0]=(im.data[0]+d1)&255;g.putImageData(im,0,0);return oTD.apply(c,arguments);}catch(e){}}return oTD.apply(this,arguments);};"
-    "if(window.AudioBuffer){var oCD=AudioBuffer.prototype.getChannelData;AudioBuffer.prototype.getChannelData=function(){var a=oCD.apply(this,arguments);if(a&&a.length>0)a[0]+=((fps%7)-3)*1e-7;return a;};}"
-    "function mGL(P){if(!P||!P.prototype)return;var og=P.prototype.getParameter;P.prototype.getParameter=function(p){if(p===0x9245)return 'Generic Vendor';if(p===0x9246)return 'Generic Renderer';return og.call(this,p);};}"
-    "mGL(window.WebGLRenderingContext);mGL(window.WebGL2RenderingContext);"
-    "if(window.RTCPeerConnection){var oRTC=window.RTCPeerConnection;window.RTCPeerConnection=function(cfg,cons){var pc=new oRTC(cfg,cons);var oAEL=pc.addEventListener.bind(pc);function bad(c){if(!c||!c.candidate)return false;return /(192\\.168\\.|10\\.|172\\.(1[6-9]|2\\d|3[01])\\.|169\\.254\\.|\\.local)/i.test(c.candidate);}pc.addEventListener=function(t,fn,o){if(t==='icecandidate'&&typeof fn==='function'){return oAEL(t,function(ev){if(ev&&bad(ev.candidate))return;return fn.call(this,ev);},o);}return oAEL(t,fn,o);};var oSet=Object.getOwnPropertyDescriptor(oRTC.prototype,'onicecandidate');if(oSet&&oSet.set){dp(pc,'onicecandidate',{set:function(fn){if(typeof fn!=='function')return oSet.set.call(this,fn);return oSet.set.call(this,function(ev){if(ev&&bad(ev.candidate))return;return fn.call(this,ev);});}});}return pc;};window.RTCPeerConnection.prototype=oRTC.prototype;}"
-    "}catch(e){}"
-    "var lastSkip=0;"
-    "function tick(){"
-    "if(!adb)return;"
-    "addCss();"
-    "var pa=document.querySelectorAll('a[ping]');for(var k=0;k<pa.length;k++)pa[k].removeAttribute('ping');"
-    "if(location.hostname.indexOf('youtube.com')!==-1){"
-    "var p=document.getElementById('movie_player');"
-    "if(p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting'))){"
-    "var v=p.querySelector('video');"
-    "if(v&&isFinite(v.duration)&&v.duration>0){v.muted=true;v.currentTime=v.duration;}"
-    "var b=document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-container button');"
-    "if(b)b.click();"
-    "var now=Date.now();if(now-lastSkip>1200){lastSkip=now;try{window.chrome.webview.postMessage('4x_ad');}catch(e){}}"
-    "}}}"
-    "setInterval(tick,250);"
-    "document.addEventListener('DOMContentLoaded',tick);"
-    "})();";
 
 static void show_wv2_blocked_page(Wv2Tab *wt, const char *u8_url, const WCHAR *title_w, const WCHAR *detail_w) {
     wt->in_home = 0;
@@ -668,7 +556,7 @@ static HRESULT STDMETHODCALLTYPE on_ctrl_created(
         WCHAR js_buf[4096];
         int hdr = _snwprintf(js_buf, 4096, L"(function(){var fps=%u;", (unsigned)(g_fp_seed & 0xFFFFU));
         if (hdr > 0 && hdr < 3900) {
-            int n = MultiByteToWideChar(CP_UTF8, 0, g_adblock_js, -1, js_buf + hdr, 4096 - hdr);
+            int n = MultiByteToWideChar(CP_UTF8, 0, g_shield_js_body, -1, js_buf + hdr, 4096 - hdr);
             if (n > 0) wt->view->lpVtbl->AddScriptToExecuteOnDocumentCreated(wt->view, js_buf, NULL);
         }
 
@@ -1072,8 +960,8 @@ void wv2_navigate(Tab *t, const char *url) {
         t->wv->in_blocked = 0;
         t->wv->allow_internal_nav = 1;
         lstrcpynA(t->title, "4x Browser", sizeof(t->title));
-        WCHAR html[4600];
-        build_home_html_w(html, 4600);
+        WCHAR html[6144];
+        build_home_html_w(html, 6144);
         t->wv->view->lpVtbl->NavigateToString(t->wv->view, html);
     } else {
         t->wv->in_home = 0;

@@ -1,20 +1,36 @@
 #include "../src/browser.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
-CRITICAL_SECTION g_tab_cs;
+XMutex g_tab_cs;
+int g_adblock_enabled = 1;
 static Tab *g_active_test_tab = NULL;
+static volatile int g_done_flag = 0;
 
 int app_tab_is_alive(const Tab *t, uint32_t gen) {
     return (t && t == g_active_test_tab && t->load_gen == gen);
+}
+
+void app_on_load_complete(XWnd wnd, uint32_t gen, Tab *t) {
+    (void)gen; (void)t;
+#ifdef _WIN32
+    if (wnd) PostMessageW(wnd, WM_APP_LOAD_COMPLETE, (WPARAM)gen, (LPARAM)t);
+#else
+    (void)wnd;
+#endif
+    g_done_flag = 1;
 }
 
 static int stream_contains_text(const Tab *t, const char *needle) {
     if (!t || !t->stream || !needle) return 0;
     size_t nlen = strlen(needle);
     if (nlen == 0) return 1;
-    char *plain = (char *)HeapAlloc(GetProcessHeap(), 0, t->stream_len + 1);
+    char *plain = (char *)x_alloc(t->stream_len + 1);
     if (!plain) return 0;
     uint32_t j = 0;
     for (uint32_t i = 0; i < t->stream_len; ) {
@@ -32,7 +48,7 @@ static int stream_contains_text(const Tab *t, const char *needle) {
     }
     plain[j] = '\0';
     int found = (strstr(plain, needle) != NULL);
-    HeapFree(GetProcessHeap(), 0, plain);
+    x_free(plain);
     return found;
 }
 
@@ -228,11 +244,15 @@ static void test_security_and_vault(void) {
     tab_destroy(t);
 
     /* Encrypted AES-256-GCM + PBKDF2-SHA256 Safe Vault tests */
-    WCHAR vpath[MAX_PATH];
-    WCHAR tmpd[MAX_PATH];
-    assert(GetTempPathW(MAX_PATH, tmpd) > 0);
-    _snwprintf(vpath, MAX_PATH, L"%s4x_test_vault_%lu.v1", tmpd, (unsigned long)GetCurrentProcessId());
-    DeleteFileW(vpath);
+    char vpath[512];
+#ifdef _WIN32
+    char tmpd[260];
+    assert(GetTempPathA(sizeof(tmpd), tmpd) > 0);
+    snprintf(vpath, sizeof(vpath), "%s4x_test_vault_%lu.v1", tmpd, (unsigned long)GetCurrentProcessId());
+#else
+    snprintf(vpath, sizeof(vpath), "/tmp/4x_test_vault_%lu.v1", (unsigned long)getpid());
+#endif
+    remove(vpath);
 
     assert(vault_exists_at(vpath) == 0);
     assert(vault_create_at(vpath, "short") == 0); /* Enforce min 8 chars */
@@ -258,26 +278,24 @@ static void test_security_and_vault(void) {
     vault_lock();
 
     /* Tamper last byte on disk and verify AES-GCM tag rejects modification */
-    HANDLE hf = CreateFileW(vpath, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-    assert(hf != INVALID_HANDLE_VALUE);
-    LARGE_INTEGER fsz;
-    assert(GetFileSizeEx(hf, &fsz) && fsz.QuadPart > 10);
-    SetFilePointer(hf, -1, NULL, FILE_END);
+    FILE *fp = fopen(vpath, "r+b");
+    assert(fp != NULL);
+    assert(fseek(fp, -1, SEEK_END) == 0);
+    long fsz = ftell(fp);
+    assert(fsz > 10);
     uint8_t b = 0;
-    DWORD io = 0;
-    assert(ReadFile(hf, &b, 1, &io, NULL) && io == 1);
+    assert(fread(&b, 1, 1, fp) == 1);
     b ^= 0x55;
-    SetFilePointer(hf, -1, NULL, FILE_END);
-    assert(WriteFile(hf, &b, 1, &io, NULL) && io == 1);
-    CloseHandle(hf);
+    assert(fseek(fp, -1, SEEK_END) == 0);
+    assert(fwrite(&b, 1, 1, fp) == 1);
+    fclose(fp);
     assert(vault_unlock_at(vpath, "CorrectHorse!2026") != 1);
 
-    DeleteFileW(vpath);
+    remove(vpath);
     printf("[PASS] URL security, XSS escaping & AES-256-GCM Vault tests\n");
 }
 
-#ifndef TEST_OFFLINE_ONLY
-static volatile int g_done_flag = 0;
+#if !defined(TEST_OFFLINE_ONLY) && defined(_WIN32)
 
 static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_APP_LOAD_COMPLETE) {
@@ -361,15 +379,15 @@ static void test_live_network(void) {
 #endif
 
 int main(void) {
-    InitializeCriticalSection(&g_tab_cs);
+    x_lock_init(&g_tab_cs);
     test_adblock();
     test_tab_ram_cap();
     test_html_parser_and_urls();
     test_security_and_vault();
-#ifndef TEST_OFFLINE_ONLY
+#if !defined(TEST_OFFLINE_ONLY) && defined(_WIN32)
     test_live_network();
 #endif
-    DeleteCriticalSection(&g_tab_cs);
+    x_lock_destroy(&g_tab_cs);
     printf("ALL TESTS PASSED!\n");
     return 0;
 }

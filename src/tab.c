@@ -2,23 +2,23 @@
 #include <string.h>
 
 static void *arena_alloc(size_t sz) {
-    return HeapAlloc(GetProcessHeap(), 0, sz ? sz : 1);
+    return x_alloc(sz ? sz : 1);
 }
 
 static void *arena_realloc(void *ptr, size_t sz) {
     if (!ptr) return arena_alloc(sz);
-    return HeapReAlloc(GetProcessHeap(), 0, ptr, sz ? sz : 1);
+    return x_realloc(ptr, sz ? sz : 1);
 }
 
 static void arena_free(void *ptr) {
-    if (ptr) HeapFree(GetProcessHeap(), 0, ptr);
+    if (ptr) x_free(ptr);
 }
 
 Tab *tab_create(void) {
-    Tab *t = (Tab *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Tab));
+    Tab *t = (Tab *)x_zalloc(sizeof(Tab));
     if (!t) return NULL;
     t->hist_pos = -1;
-    lstrcpynA(t->title, "New Tab", sizeof(t->title));
+    x_strcpy(t->title, "New Tab", sizeof(t->title));
     return t;
 }
 
@@ -45,7 +45,7 @@ void tab_reset_document(Tab *t) {
 void tab_destroy(Tab *t) {
     if (!t) return;
     tab_reset_document(t);
-    HeapFree(GetProcessHeap(), 0, t);
+    x_free(t);
 }
 
 uint32_t tab_mem_allocated(const Tab *t) {
@@ -198,6 +198,6 @@ void tab_history_push(Tab *t, const char *url) {
     }
     t->hist_pos = t->hist_count;
     t->hist_count++;
-    lstrcpynA(t->history[t->hist_pos], url, TAB_HIST_URL_LEN);
+    x_strcpy(t->history[t->hist_pos], url, TAB_HIST_URL_LEN);
     t->hist_scroll[t->hist_pos] = 0;
 }

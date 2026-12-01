@@ -1,4 +1,4 @@
-#include "browser.h"
+﻿#include "browser.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,8 +68,8 @@ int url_is_safe_scheme(const char *url) {
     if (!url) return 0;
     while (*url == ' ' || *url == '\t' || *url == '\r' || *url == '\n') url++;
     if (!*url || has_control_chars(url)) return 0;
-    if (_strnicmp(url, "http://", 7) == 0 || _strnicmp(url, "https://", 8) == 0) return 1;
-    if (_stricmp(url, HOME_URL) == 0) return 1;
+    if (x_strnicmp(url, "http://", 7) == 0 || x_strnicmp(url, "https://", 8) == 0) return 1;
+    if (x_stricmp(url, HOME_URL) == 0) return 1;
     return 0;
 }
 
@@ -121,31 +121,31 @@ void url_resolve(const char *base, const char *rel, char *out, size_t out_sz) {
     if (has_control_chars(rel)) return;
 
     if (!*rel) {
-        if (base && url_is_safe_scheme(base)) lstrcpynA(out, base, (int)out_sz);
+        if (base && url_is_safe_scheme(base)) x_strcpy(out, base, out_sz);
         return;
     }
 
-    if (_stricmp(rel, HOME_URL) == 0 || _stricmp(rel, "about:home") == 0) {
-        lstrcpynA(out, HOME_URL, (int)out_sz);
+    if (x_stricmp(rel, HOME_URL) == 0 || x_stricmp(rel, "about:home") == 0) {
+        x_strcpy(out, HOME_URL, out_sz);
         return;
     }
 
     if (has_explicit_scheme(rel)) {
-        if (_strnicmp(rel, "http://", 7) == 0 || _strnicmp(rel, "https://", 8) == 0) {
-            lstrcpynA(out, rel, (int)out_sz);
+        if (x_strnicmp(rel, "http://", 7) == 0 || x_strnicmp(rel, "https://", 8) == 0) {
+            x_strcpy(out, rel, out_sz);
         }
         return;
     }
 
     if (!base || !base[0]) return;
-    if (_strnicmp(base, "http://", 7) != 0 && _strnicmp(base, "https://", 8) != 0) {
+    if (x_strnicmp(base, "http://", 7) != 0 && x_strnicmp(base, "https://", 8) != 0) {
         return;
     }
 
     /* Extract scheme://authority from base */
     const char *scheme_end = strstr(base, "://");
     if (!scheme_end) {
-        lstrcpynA(out, rel, (int)out_sz);
+        x_strcpy(out, rel, out_sz);
         return;
     }
     size_t scheme_len = (size_t)(scheme_end - base);
@@ -387,26 +387,26 @@ static void commit_attribute(HtmlParser *hp) {
     str_lower(hp->attr_name);
 
     if (strcmp(hp->attr_name, "href") == 0) {
-        lstrcpynA(hp->cur_href, hp->attr_val, sizeof(hp->cur_href));
+        x_strcpy(hp->cur_href, hp->attr_val, sizeof(hp->cur_href));
     } else if (strcmp(hp->attr_name, "src") == 0 && !hp->cur_href[0]) {
-        lstrcpynA(hp->cur_href, hp->attr_val, sizeof(hp->cur_href));
+        x_strcpy(hp->cur_href, hp->attr_val, sizeof(hp->cur_href));
     } else if (strcmp(hp->attr_name, "id") == 0) {
-        lstrcpynA(hp->cur_id, hp->attr_val, sizeof(hp->cur_id));
+        x_strcpy(hp->cur_id, hp->attr_val, sizeof(hp->cur_id));
     } else if (strcmp(hp->attr_name, "class") == 0) {
-        lstrcpynA(hp->cur_class, hp->attr_val, sizeof(hp->cur_class));
+        x_strcpy(hp->cur_class, hp->attr_val, sizeof(hp->cur_class));
     } else if (strcmp(hp->attr_name, "alt") == 0) {
-        lstrcpynA(hp->cur_alt, hp->attr_val, sizeof(hp->cur_alt));
+        x_strcpy(hp->cur_alt, hp->attr_val, sizeof(hp->cur_alt));
     } else if (strcmp(hp->attr_name, "type") == 0) {
-        lstrcpynA(hp->cur_type, hp->attr_val, sizeof(hp->cur_type));
+        x_strcpy(hp->cur_type, hp->attr_val, sizeof(hp->cur_type));
         str_lower(hp->cur_type);
     } else if (strcmp(hp->attr_name, "name") == 0) {
-        lstrcpynA(hp->cur_name, hp->attr_val, sizeof(hp->cur_name));
+        x_strcpy(hp->cur_name, hp->attr_val, sizeof(hp->cur_name));
     } else if (strcmp(hp->attr_name, "value") == 0) {
-        lstrcpynA(hp->cur_val, hp->attr_val, sizeof(hp->cur_val));
+        x_strcpy(hp->cur_val, hp->attr_val, sizeof(hp->cur_val));
     } else if (strcmp(hp->attr_name, "placeholder") == 0) {
-        lstrcpynA(hp->cur_placeholder, hp->attr_val, sizeof(hp->cur_placeholder));
+        x_strcpy(hp->cur_placeholder, hp->attr_val, sizeof(hp->cur_placeholder));
     } else if (strcmp(hp->attr_name, "action") == 0) {
-        lstrcpynA(hp->cur_action, hp->attr_val, sizeof(hp->cur_action));
+        x_strcpy(hp->cur_action, hp->attr_val, sizeof(hp->cur_action));
     } else if (strcmp(hp->attr_name, "method") == 0) {
         if (ci_cmp(hp->attr_val, "post") == 0) hp->cur_method_post = 1;
     } else if (strcmp(hp->attr_name, "width") == 0) {
@@ -445,7 +445,7 @@ static void handle_open_tag(HtmlParser *hp, const char *tag, int self_closing) {
     if (strcmp(tag, "base") == 0 && hp->cur_href[0]) {
         char resolved[512];
         url_resolve(hp->base_url, hp->cur_href, resolved, sizeof(resolved));
-        if (resolved[0]) lstrcpynA(hp->base_url, resolved, sizeof(hp->base_url));
+        if (resolved[0]) x_strcpy(hp->base_url, resolved, sizeof(hp->base_url));
         return;
     }
 
@@ -459,7 +459,7 @@ static void handle_open_tag(HtmlParser *hp, const char *tag, int self_closing) {
         }
         if (!self_closing && !is_void_tag(tag)) {
             hp->skip_depth = 1;
-            lstrcpynA(hp->skip_tag, tag, sizeof(hp->skip_tag));
+            x_strcpy(hp->skip_tag, tag, sizeof(hp->skip_tag));
         }
         return;
     }
@@ -468,7 +468,7 @@ static void handle_open_tag(HtmlParser *hp, const char *tag, int self_closing) {
     if (strcmp(tag, "head") == 0) {
         if (!self_closing) {
             hp->skip_depth = 1;
-            lstrcpynA(hp->skip_tag, "head", sizeof(hp->skip_tag));
+            x_strcpy(hp->skip_tag, "head", sizeof(hp->skip_tag));
         }
         return;
     }
@@ -486,7 +486,7 @@ static void handle_open_tag(HtmlParser *hp, const char *tag, int self_closing) {
             hp->tab->blocked_count++;
             if (!self_closing && !is_void_tag(tag)) {
                 hp->skip_depth = 1;
-                lstrcpynA(hp->skip_tag, tag, sizeof(hp->skip_tag));
+                x_strcpy(hp->skip_tag, tag, sizeof(hp->skip_tag));
             }
             return;
         }
@@ -554,7 +554,7 @@ static void handle_open_tag(HtmlParser *hp, const char *tag, int self_closing) {
                     hp->tab->blocked_count++;
                     if (!self_closing) {
                         hp->skip_depth = 1;
-                        lstrcpynA(hp->skip_tag, "a", sizeof(hp->skip_tag));
+                        x_strcpy(hp->skip_tag, "a", sizeof(hp->skip_tag));
                     }
                     return;
                 }
@@ -591,7 +591,7 @@ static void handle_open_tag(HtmlParser *hp, const char *tag, int self_closing) {
         if (hp->cur_action[0]) {
             url_resolve(hp->base_url, hp->cur_action, hp->form_action, sizeof(hp->form_action));
         } else {
-            lstrcpynA(hp->form_action, hp->base_url, sizeof(hp->form_action));
+            x_strcpy(hp->form_action, hp->base_url, sizeof(hp->form_action));
         }
     } else if (strcmp(tag, "input") == 0) {
         if (!hp->cur_type[0] || strcmp(hp->cur_type, "text") == 0 || strcmp(hp->cur_type, "search") == 0) {
@@ -599,10 +599,10 @@ static void handle_open_tag(HtmlParser *hp, const char *tag, int self_closing) {
             if (!url_is_safe_scheme(act)) return;
             TabInput inp;
             memset(&inp, 0, sizeof(inp));
-            lstrcpynA(inp.action, act, sizeof(inp.action));
-            lstrcpynA(inp.param_name, hp->cur_name[0] ? hp->cur_name : "q", sizeof(inp.param_name));
-            lstrcpynA(inp.value, hp->cur_val, sizeof(inp.value));
-            lstrcpynA(inp.label, hp->cur_placeholder[0] ? hp->cur_placeholder : "Search / Input", sizeof(inp.label));
+            x_strcpy(inp.action, act, sizeof(inp.action));
+            x_strcpy(inp.param_name, hp->cur_name[0] ? hp->cur_name : "q", sizeof(inp.param_name));
+            x_strcpy(inp.value, hp->cur_val, sizeof(inp.value));
+            x_strcpy(inp.label, hp->cur_placeholder[0] ? hp->cur_placeholder : "Search / Input", sizeof(inp.label));
             inp.is_post = (uint8_t)hp->form_is_post;
             emit_newlines(hp, 1);
             tab_stream_add_input(hp->tab, &inp);
@@ -701,7 +701,7 @@ static void finish_tag(HtmlParser *hp, int self_closing, int go_text) {
 void html_parse_begin(HtmlParser *hp, Tab *t, const char *base_url, int adblock_enabled, int is_utf8) {
     memset(hp, 0, sizeof(*hp));
     hp->tab = t;
-    lstrcpynA(hp->base_url, base_url ? base_url : "", sizeof(hp->base_url));
+    x_strcpy(hp->base_url, base_url ? base_url : "", sizeof(hp->base_url));
     hp->adblock_enabled = adblock_enabled;
     hp->is_utf8 = is_utf8;
     hp->newlines = 2; /* prevent leading blank lines */
@@ -935,7 +935,7 @@ void html_parse_end(HtmlParser *hp) {
     }
     if (hp->tab->truncated) {
         /* Force append short notice if space or note in status */
-        lstrcpynA(hp->tab->status, "Truncated at 0.5 MB tab RAM limit", sizeof(hp->tab->status));
+        x_strcpy(hp->tab->status, "Truncated at 0.5 MB tab RAM limit", sizeof(hp->tab->status));
     }
     if (!hp->tab->title[0]) {
         /* Derive fallback title from URL */
@@ -948,14 +948,14 @@ void html_parse_end(HtmlParser *hp) {
             i++;
         }
         tmp[i] = '\0';
-        lstrcpynA(hp->tab->title, tmp[0] ? tmp : "Page", sizeof(hp->tab->title));
+        x_strcpy(hp->tab->title, tmp[0] ? tmp : "Page", sizeof(hp->tab->title));
     }
 }
 
 void html_render_home(Tab *t, uint64_t exe_size_bytes) {
     tab_reset_document(t);
-    lstrcpynA(t->url, HOME_URL, sizeof(t->url));
-    lstrcpynA(t->title, "4x Browser - Home", sizeof(t->title));
+    x_strcpy(t->url, HOME_URL, sizeof(t->url));
+    x_strcpy(t->title, "4x Browser - Home", sizeof(t->title));
 
     char buf[2048];
     snprintf(buf, sizeof(buf),
@@ -1024,8 +1024,8 @@ static void html_escape(const char *src, char *dst, size_t dst_sz) {
 
 void html_render_blocked(Tab *t, const char *url, const char *reason) {
     tab_reset_document(t);
-    lstrcpynA(t->url, url, sizeof(t->url));
-    lstrcpynA(t->title, "Blocked by 4x AdBlock", sizeof(t->title));
+    x_strcpy(t->url, url, sizeof(t->url));
+    x_strcpy(t->title, "Blocked by 4x AdBlock", sizeof(t->title));
     t->blocked_count++;
 
     char esc_url[768], esc_reason[384];
@@ -1053,8 +1053,8 @@ void html_render_blocked(Tab *t, const char *url, const char *reason) {
 
 void html_render_error(Tab *t, const char *url, const char *msg) {
     tab_reset_document(t);
-    lstrcpynA(t->url, url, sizeof(t->url));
-    lstrcpynA(t->title, "Connection Error", sizeof(t->title));
+    x_strcpy(t->url, url, sizeof(t->url));
+    x_strcpy(t->title, "Connection Error", sizeof(t->title));
 
     char esc_url[768], esc_msg[384];
     html_escape(url, esc_url, sizeof(esc_url));
