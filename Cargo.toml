@@ -1,0 +1,12 @@
+[package]
+name = "x-browser"
+version = "4.0.0"
+edition = "2021"
+description = "An open-source Rust desktop browser shell"
+license = "MIT"
+build = "build.rs"
+
+[dependencies]
+winit = "0.30"
+wry = "0.58"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_SystemServices", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

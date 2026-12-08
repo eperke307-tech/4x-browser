@@ -1,46 +1,29 @@
-# 4x Browser
+# 4x Browser v4 (X Browser)
 
-An ultra-lightweight, privacy-first, **Zero-Trace Hybrid Web Browser** written in native C / Objective-C for **Windows**, **Linux**, and **macOS** (~207 KB Windows executable).
+The `v4-rust` branch is the Rust rewrite of the 4x Browser desktop shell. The app logic and Windows toolbar are Rust; the custom start page is embedded HTML/CSS. Website rendering still uses Microsoft's WebView2 Runtime.
 
-## Key Features
-- **Cross-Platform Native Engines:**
-  - **Windows:** Native Win32 + Microsoft Edge WebView2 (`InPrivate` ephemeral profile + Strict Tracking Prevention)
-  - **Linux:** Native GTK3 + WebKit2GTK (`webkit_web_context_new_ephemeral()`, no-3rd-party cookies, WebGL/DNS-prefetch/media-stream disabled)
-  - **macOS:** Native Cocoa (`AppKit`) + `WKWebView` (`WKWebsiteDataStore.nonPersistentDataStore`)
-- **0.5 MB Lite Mode:** Custom 512 KB per-tab arena HTML/text renderer (`Mode: 0.5MB`) using WinHTTP (Windows) or `libcurl` (Linux/macOS) with TLS 1.2+ and SSRF protection.
-- **4x Shield (AdBlock & Anti-Fingerprinting):**
-  - 81,736-domain Binary Fuse 8-bit filter (`src/adblock_data.h`, ~92 KB)
-  - Tracking parameter stripper (`utm_*`, `fbclid`, `gclid`, `yclid`, etc.)
-  - YouTube ad-skipper + Anti-Fingerprinting JS (`src/shield_js.h`: Canvas noise, AudioContext/WebGL/Hardware spoofing, `navigator.usb`/`bluetooth`/`serial`/`hid` neutralization)
-- **AES-256-GCM + PBKDF2-SHA256 Safe Password Vault:**
-  - First-run Master Password setup (min 8 chars, 200,000 PBKDF2-SHA256 iterations)
-  - Windows CNG (`BCrypt`) on Windows; OpenSSL `libcrypto` (`EVP_aes_256_gcm`) on Linux/macOS
-  - 20-second clipboard auto-clear and 1-click **Wipe** session shredder
-- **Redesigned `about:4x` Start Page:** Glassmorphic DuckDuckGo search, live Shield/Vault status pills, and strict CSP (`default-src 'none';`).
+## v4 features
 
-## Download
-Grab the latest pre-built binaries from [GitHub Releases](https://github.com/eperke307-tech/4x-browser/releases):
-- **Windows:** `4xBrowser.exe`
-- **Linux (x64):** `4xBrowser-linux-x64.tar.gz`
-- **macOS:** `4xBrowser-macos.zip` (`4xBrowser.app`)
+- Minimal animated X start page with a search/address field and no site shortcuts.
+- Native Windows navigation controls, written in Rust.
+- HTTPS-only navigation, autofill and autoplay disabled, and website permissions denied.
+- uBlock Origin Lite bundled in `extensions/ublock-origin-lite`.
+- A separate temporary WebView profile per run, removed on normal exit.
 
-## Building from Source
+## Build on Windows
 
-### Windows (MinGW-w64)
+Install Rust and the Microsoft Edge WebView2 Runtime, then run:
+
 ```powershell
-.\build.ps1
+cargo build --release
 ```
 
-### Linux (Debian/Ubuntu)
-```bash
-sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev libssl-dev pkg-config
-chmod +x build_linux.sh
-./build_linux.sh
-```
+Keep `target/release/x-browser.exe`, `target/release/WebView2Loader.dll`, and `target/release/extensions` together to run the app. The WebView2 Runtime must be installed separately.
 
-### macOS (Xcode CLT + Homebrew)
-```bash
-brew install openssl@3
-chmod +x build_macos.sh
-./build_macos.sh
-```
+## Privacy and engine limits
+
+The temporary profile is cleared on normal exit; a crash can leave temporary files behind. This does not provide complete anonymity. Web pages are rendered by the proprietary WebView2 engine, not an X Browser engine, and total browser memory use is not guaranteed below 2 MB. This branch is a Windows app; the previous cross-platform C version remains on `main`.
+
+## License and credits
+
+X Browser code is MIT licensed. uBlock Origin Lite has a separate GPL-3.0 license; third-party details are in `THIRD_PARTY_NOTICES.md`. Rust crates retain their upstream licenses. AI coding and design assistance is acknowledged in `CONTRIBUTORS.md`; it does not imply OpenAI endorsement or repository access.
