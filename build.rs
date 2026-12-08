@@ -20,7 +20,7 @@ fn main() {
         _ => return,
     };
     let Some(profile_dir) = env::var_os("OUT_DIR").map(PathBuf::from)
-        .and_then(|path| path.ancestors().nth(4).map(PathBuf::from)) else { return; };
+        .and_then(|path| path.ancestors().nth(3).map(PathBuf::from)) else { return; };
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
     let extension_source = manifest_dir.join("extensions");
     println!("cargo:rerun-if-changed={}", extension_source.display());
@@ -44,3 +44,4 @@ fn main() {
     }
     println!("cargo:warning=WebView2Loader.dll was not found; the app will need it beside the executable");
 }
+
